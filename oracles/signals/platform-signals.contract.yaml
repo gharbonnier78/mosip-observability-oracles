@@ -1,0 +1,165 @@
+# Signal contracts for the platform layers — what each probe family must make answerable before a capacity run counts.
+#
+# A journey oracle (oracles/NIN-001.oracle.yaml) checks one business transaction end to end. A signal contract checks
+# that a FAMILY of probes is in place: the series exist, carry the labels the dashboards and the capacity model need,
+# are fresh, have plausible values, and that the cliff at the family's hard limit would be visible before it hurts.
+# Examples are illustrative values, not targets: a deployment sets its own thresholds in its private parameters.
+#
+# Fields
+#   signals      catalogue ids (observability/catalogue/signals.yaml)
+#   must_answer  PromQL that must return at least one series on every platform where the family applies
+#   labels       labels each series must carry (besides deployment_environment_name and cloud_region)
+#   freshness_s  maximum age of the newest sample
+#   range        plausible values of must_answer; outside means a broken probe or a unit error
+#   cliff        the hard limit of the family and what must be visible as it approaches
+#   demo         true: the Codespaces demo emitter produces the series (validation/demo/capacity_emitter.py)
+apiVersion: oaef/v1
+kind: SignalContract
+metadata: {id: oaef-platform-signal-contracts, version: 0.1.0, status: draft for review}
+
+verdict:
+  READY: "every contract of the families required on the platform passes"
+  OBSERVABILITY_DEFECT: "a series is missing, stale, unlabelled or out of range: the run may proceed, the gap is raised and the affected oracle (O-03 limiting resource, O-08 run validity) is marked partial"
+  INCONCLUSIVE: "the telemetry pipeline itself is unhealthy (MT-OBS-01 to 03): nothing can be concluded about the probes"
+
+contracts:
+  - id: SIG-VIRT
+    family: virtualisation (hypervisor view)
+    signals: [MT-VIRT-01, MT-VIRT-02, MT-VIRT-03, MT-VIRT-04, MT-VIRT-05, EV-50]
+    must_answer: 'max by (oaef_vm) (oaef_virt_vm_cpu_ready_ratio)'
+    labels: [oaef_vm, oaef_vhost, oaef_vcluster]
+    freshness_s: 120
+    range: [0, 1]
+    example: {value: 0.04, reading: "4 % of the time the VM's vCPUs waited for a physical core"}
+    cliff: "vCPU overcommit: CPU ready rises above about 5 % per vCPU and ballooning appears before the guest sees any saturation; a database VM with ballooning invalidates the plateau"
+    demo: true
+  - id: SIG-OS
+    family: operating system (nodes and VMs)
+    signals: [MT-OS-01, MT-OS-02, MT-OS-03, MT-CMP-07, MT-NET-03]
+    must_answer: 'max by (instance) (rate(node_pressure_io_waiting_seconds_total[5m]))'
+    labels: [instance]
+    freshness_s: 60
+    range: [0, 1]
+    example: {value: 0.12, reading: "tasks waited for I/O 12 % of the time"}
+    cliff: "memory: major page faults jump when the working set no longer fits; I/O: pressure stall rises before the disks report 100 % busy"
+    demo: true
+  - id: SIG-K8S
+    family: Kubernetes control plane and scheduling
+    signals: [MT-K8S-01, MT-K8S-02, MT-CMP-06]
+    must_answer: 'sum(kube_pod_status_phase{phase="Pending"})'
+    labels: [namespace, phase]
+    freshness_s: 60
+    range: [0, 10000]
+    example: {value: 0, reading: "no pod waiting for a node"}
+    cliff: "allocatable exhausted: pods stay Pending during scale-out or failover, autoscaling stops adding capacity"
+    demo: true
+  - id: SIG-RED
+    family: application RED metrics (span metrics, all flows)
+    signals: [MT-APP-01, MT-APP-02, MT-SEG-01]
+    must_answer: 'sum by (oaef_flow, oaef_traffic_class) (rate(oaef_red_calls_total{span_kind="SPAN_KIND_SERVER"}[5m]))'
+    labels: [oaef_flow, oaef_traffic_class, job]
+    freshness_s: 60
+    range: [0, 1.0e+6]
+    example: {value: 278, reading: "requests per second for one flow and class"}
+    cliff: "the knee: latency leaves its baseline while throughput stops following the offered load"
+    demo: true
+  - id: SIG-DB
+    family: databases (engine-neutral, mapped per engine)
+    signals: [MT-DB-01, MT-DB-05, MT-DB-12, MT-DB-13]
+    must_answer: 'sum by (wait_class) (rate(oaef_db_wait_seconds_total[5m]))'
+    labels: [instance, wait_class]
+    freshness_s: 60
+    range: [0, 10000]
+    example: {value: 0.6, reading: "0.6 s of waiting per second in the Cluster class"}
+    cliff: "commit latency follows the redo volume until the log device saturates; cluster waits grow with the number of instances (coherency term)"
+    demo: true
+  - id: SIG-CACHE
+    family: caches (Redis)
+    signals: [MT-CACHE-01, MT-CACHE-02, MT-CACHE-03, MT-CACHE-04]
+    must_answer: 'max by (instance) (redis_memory_used_bytes / redis_memory_max_bytes)'
+    labels: [instance]
+    freshness_s: 60
+    range: [0, 1.05]
+    example: {value: 0.71, reading: "71 % of the maximum memory used"}
+    cliff: "at the maximum memory evictions start, the hit ratio drops and the misses land on the database"
+    demo: true
+  - id: SIG-EDGE
+    family: edge appliances (load balancer, WAF, firewall, DDoS protection)
+    signals: [MT-EDGE-01, MT-EDGE-03, MT-EDGE-09, MT-EDGE-10, MT-EDGE-11, MT-EDGE-12]
+    must_answer: 'min by (pool) (oaef_edge_pool_member_up)'
+    labels: [oaef_edge_device, pool, member]
+    freshness_s: 120
+    range: [0, 1]
+    example: {value: 1, reading: "every member of the pool is up"}
+    cliff: "session and connection tables: new sessions are refused at 100 % with no gradual slowdown; TLS handshakes per second at a reconnect storm"
+    demo: true
+  - id: SIG-SAN
+    family: storage array and host I/O
+    signals: [MT-SAN-01, MT-SAN-03, MT-SAN-04, MT-SAN-06, MT-VIRT-04]
+    must_answer: 'max by (oaef_volume) (oaef_storage_latency_p99_seconds)'
+    labels: [oaef_volume]
+    freshness_s: 120
+    range: [0, 5]
+    example: {value: 0.0025, reading: "2.5 ms p99 on the database data volume"}
+    cliff: "IOPS stop following the load at the array's envelope while p99 latency jumps; degraded states (rebuild, snapshot) move the envelope down"
+    demo: true
+  - id: SIG-OBJ
+    family: object store
+    signals: [MT-OBJ-01, MT-OBJ-02, MT-OBJ-03, EV-54]
+    must_answer: 'max(oaef_objectstore_heal_pending_objects)'
+    labels: []
+    freshness_s: 120
+    range: [0, 1.0e+9]
+    example: {value: 0, reading: "nothing left to heal"}
+    cliff: "after a drive or node loss, healing competes with the load until it drains"
+    demo: true
+  - id: SIG-MQ
+    family: queues and streams
+    signals: [MT-MQ-01, MT-MQ-02, MT-MQ-03, MT-MQ-04]
+    must_answer: 'max by (oaef_queue) (oaef_broker_oldest_message_age_seconds)'
+    labels: [oaef_queue]
+    freshness_s: 60
+    range: [0, 1.0e+6]
+    example: {value: 4, reading: "the oldest message has waited 4 s"}
+    cliff: "consumers saturate: depth and the age of the oldest message grow without bound while the producers still succeed"
+    demo: true
+  - id: SIG-SSR
+    family: portals (server-side rendering)
+    signals: [MT-SSR-01, MT-SSR-02, MT-SSR-03]
+    must_answer: 'histogram_quantile(0.95, sum by (le, page) (rate(oaef_ssr_render_duration_seconds_bucket[5m])))'
+    labels: [oaef_site, page]
+    freshness_s: 60
+    range: [0, 60]
+    example: {value: 0.18, reading: "95 % of the status pages rendered in 180 ms"}
+    cliff: "render threads all busy: the render queue grows and every page slows down together; a cold cache after a restart moves the knee down"
+    demo: true
+  - id: SIG-BKP
+    family: backup and restore
+    signals: [MT-BKP-01, MT-BKP-02, MT-BKP-03, EV-52, EV-53]
+    must_answer: 'max by (oaef_backup_job) (oaef_backup_job_duration_seconds)'
+    labels: [oaef_backup_job]
+    freshness_s: 86400
+    range: [0, 604800]
+    example: {value: 14400, reading: "the last full database backup took 4 h"}
+    cliff: "the job no longer fits its window as data grows; its read throughput competes with the load on the array"
+    demo: true
+  - id: SIG-HSM
+    family: HSM and key management
+    signals: [MT-SEC-01, MT-SEC-02, MT-SEC-03]
+    must_answer: 'sum by (oaef_hsm_operation) (rate(oaef_hsm_operations_total[5m]))'
+    labels: [oaef_hsm_operation, outcome]
+    freshness_s: 60
+    range: [0, 1.0e+6]
+    example: {value: 420, reading: "decrypt operations per second"}
+    cliff: "rated operations per second per key type: past it requests queue in the client library, then fail"
+    demo: true
+  - id: SIG-LIMITS
+    family: hard limits against supplier envelopes (capacity-model job)
+    signals: [MT-CAP-12]
+    must_answer: 'max by (oaef_layer, oaef_limit) (oaef_hard_limit_utilization)'
+    labels: [oaef_layer, oaef_limit]
+    freshness_s: 300
+    range: [0, 5]
+    example: {value: 0.62, reading: "the layer runs at 62 % of what its supplier guarantees"}
+    cliff: "every layer above 85 % of its envelope is named in the run report; capacity is the lower of the scaling-law projection and each envelope"
+    demo: true

@@ -131,6 +131,12 @@ dashboards:
          targets: [{expr: 'histogram_quantile(0.99, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket{$sel}[$__rate_interval])))', legend: '{{http_route}}'}]}
       - {title: Top 10 partners by volume, type: table, w: 12, demo: false, signals: [MT-EDGE-07],
          targets: [{expr: 'topk(10, sum by (mosip_partner_id, oaef_traffic_class) (rate(oaef_edge_partner_requests_total{$sel}[$__rate_interval])))', instant: true}]}
+      - {title: Pool members up (min per pool), type: timeseries, unit: short, w: 8, demo: true, signals: [MT-EDGE-10],
+         targets: [{expr: 'min by (pool) (oaef_edge_pool_member_up{$sel})', legend: '{{pool}}'}]}
+      - {title: WAF inspection p99, type: timeseries, unit: s, w: 8, demo: true, signals: [MT-EDGE-11],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le) (rate(oaef_edge_waf_inspection_seconds_bucket{$sel}[$__rate_interval])))', legend: 'p99'}]}
+      - {title: DDoS mitigation active, type: timeseries, unit: short, w: 8, demo: true, signals: [MT-EDGE-12],
+         targets: [{expr: 'max by (protection) (oaef_edge_ddos_mitigation_active{$sel})', legend: '{{protection}}'}]}
 
   # =====================================================================================================================
   - id: DSH-06
@@ -152,6 +158,21 @@ dashboards:
          targets: [{expr: 'histogram_quantile(0.99, sum by (le, job) (rate(jvm_gc_duration_seconds_bucket[$__rate_interval])))', legend: '{{job}}'}]}
       - {title: DB connection pools in use, type: timeseries, unit: short, w: 12, demo: false, signals: [MT-CMP-11],
          targets: [{expr: 'sum by (job) (db_client_connection_count{db_client_connection_state="used"})', legend: '{{job}}'}]}
+      - {title: VM CPU ready by VM (hypervisor view), type: timeseries, unit: percentunit, w: 12, thresholds: [0.03, 0.05], demo: true, signals: [MT-VIRT-01],
+         targets: [{expr: 'max by (oaef_vm) (oaef_virt_vm_cpu_ready_ratio{$sel})', legend: '{{oaef_vm}}'}]}
+      - {title: Ballooned memory by VM, type: timeseries, unit: bytes, w: 12, demo: true, signals: [MT-VIRT-03],
+         targets: [{expr: 'max by (oaef_vm) (oaef_virt_vm_memory_balloon_bytes{$sel})', legend: '{{oaef_vm}}'}]}
+      - {title: Pressure stall by resource (share of time waiting), type: timeseries, unit: percentunit, w: 12, demo: true, signals: [MT-OS-01],
+         targets: [{expr: 'max(rate(node_pressure_io_waiting_seconds_total{$sel}[$__rate_interval]))', legend: 'io'},
+                   {expr: 'max(rate(node_pressure_memory_waiting_seconds_total{$sel}[$__rate_interval]))', legend: 'memory'},
+                   {expr: 'max(rate(node_pressure_cpu_waiting_seconds_total{$sel}[$__rate_interval]))', legend: 'cpu'}]}
+      - {title: Pending pods and API server LIST p99, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-K8S-01, MT-K8S-02],
+         targets: [{expr: 'sum(kube_pod_status_phase{$sel, phase="Pending"})', legend: 'pending pods'},
+                   {expr: 'histogram_quantile(0.99, sum by (le) (rate(apiserver_request_duration_seconds_bucket{$sel, verb="LIST"}[$__rate_interval])))', legend: 'API LIST p99 (s)'}]}
+      - {title: vCPU overcommit by cluster (run manifest value), type: stat, unit: short, w: 6, demo: true, signals: [MT-VIRT-05],
+         targets: [{expr: 'max(oaef_virt_cluster_cpu_overcommit_ratio{$sel})'}]}
+      - {title: Major page faults per second (max node), type: stat, unit: short, w: 6, thresholds: [10, 100], demo: true, signals: [MT-OS-02],
+         targets: [{expr: 'max(rate(node_vmstat_pgmajfault{$sel}[$__rate_interval]))'}]}
 
   # =====================================================================================================================
   - id: DSH-07
@@ -169,6 +190,17 @@ dashboards:
          targets: [{expr: 'sum by (datname) (rate(pg_stat_database_xact_commit[$__rate_interval]))', legend: '{{datname}}'}]}
       - {title: Table sizes by store kind (identity vs traffic), type: timeseries, unit: bytes, w: 12, demo: true, signals: [MT-DB-09],
          targets: [{expr: 'sum by (oaef_store_kind) (oaef_db_relation_size_bytes{$sel})', legend: '{{oaef_store_kind}}'}]}
+      - {title: Database time waited by class, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-DB-12],
+         targets: [{expr: 'sum by (wait_class) (rate(oaef_db_wait_seconds_total{$sel}[$__rate_interval]))', legend: '{{wait_class}}'}]}
+      - {title: Commit latency p99, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-DB-13],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le) (rate(oaef_db_commit_latency_seconds_bucket{$sel}[$__rate_interval])))', legend: 'p99'}]}
+      - {title: Cache memory used / maximum, type: timeseries, unit: percentunit, w: 8, thresholds: [0.85, 0.95], demo: true, signals: [MT-CACHE-02],
+         targets: [{expr: 'max by (instance) (redis_memory_used_bytes{$sel} / redis_memory_max_bytes{$sel})', legend: '{{instance}}'}]}
+      - {title: Cache evictions per second and hit ratio, type: timeseries, unit: short, w: 8, demo: true, signals: [MT-CACHE-01, MT-CACHE-03],
+         targets: [{expr: 'sum(rate(redis_evicted_keys_total{$sel}[$__rate_interval]))', legend: 'evictions/s'},
+                   {expr: 'sum(rate(redis_keyspace_hits_total{$sel}[$__rate_interval])) / (sum(rate(redis_keyspace_hits_total{$sel}[$__rate_interval])) + sum(rate(redis_keyspace_misses_total{$sel}[$__rate_interval])))', legend: 'hit ratio'}]}
+      - {title: Cache GET mean latency, type: timeseries, unit: s, w: 8, demo: true, signals: [MT-CACHE-04],
+         targets: [{expr: 'sum(rate(redis_commands_duration_seconds_total{$sel, cmd="get"}[$__rate_interval])) / sum(rate(redis_commands_total{$sel, cmd="get"}[$__rate_interval]))', legend: 'get'}]}
 
   # =====================================================================================================================
   - id: DSH-08
@@ -205,6 +237,12 @@ dashboards:
          targets: [{expr: 'sum by (oaef_volume, direction) (oaef_storage_volume_iops{$sel})', legend: '{{oaef_volume}} {{direction}}'}]}
       - {title: TCP retransmits per second, type: timeseries, unit: short, w: 12, demo: false, signals: [MT-NET-02],
          targets: [{expr: 'sum by (instance) (rate(node_netstat_Tcp_RetransSegs[$__rate_interval]))', legend: '{{instance}}'}]}
+      - {title: Objects pending heal (degraded object store), type: timeseries, unit: short, w: 8, demo: true, signals: [MT-OBJ-03],
+         targets: [{expr: 'max(oaef_objectstore_heal_pending_objects{$sel})', legend: 'pending'}]}
+      - {title: Backup read throughput, type: timeseries, unit: Bps, w: 8, demo: true, signals: [MT-BKP-02],
+         targets: [{expr: 'sum by (oaef_backup_job) (oaef_backup_throughput_bytes_per_second{$sel})', legend: '{{oaef_backup_job}}'}]}
+      - {title: Virtual-disk write latency by datastore, type: timeseries, unit: s, w: 8, demo: true, signals: [MT-VIRT-04],
+         targets: [{expr: 'max by (oaef_datastore) (oaef_virt_vdisk_latency_seconds{$sel, direction="write"})', legend: '{{oaef_datastore}}'}]}
 
   # =====================================================================================================================
   - id: DSH-10
@@ -331,6 +369,46 @@ dashboards:
       - {title: Collector refused and failed (spans, logs, points), type: timeseries, unit: short, w: 12, demo: false, signals: [MT-OBS-01, MT-OBS-02],
          targets: [{expr: 'sum(rate({__name__=~"otelcol_receiver_refused_(spans|log_records|metric_points)(_total)?"}[$__rate_interval]))', legend: refused},
                    {expr: 'sum(rate({__name__=~"otelcol_exporter_send_failed_(spans|log_records|metric_points)(_total)?"}[$__rate_interval]))', legend: export failed}]}
+
+  # =====================================================================================================================
+  - id: DSH-19
+    title: Portals (server-side rendering)
+    audience: portal supplier, performance engineers
+    target: grafana
+    purpose: "Portal pages are rendered on the server: render time per page, cache hits and the render queue set the portal capacity; a cold cache after a restart multiplies the load."
+    variables: [env, site]
+    panels:
+      - {title: Render p95 by page, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-SSR-01],
+         targets: [{expr: 'histogram_quantile(0.95, sum by (le, page) (rate(oaef_ssr_render_duration_seconds_bucket{$sel}[$__rate_interval])))', legend: '{{page}}'}]}
+      - {title: Cache hit ratio by cache, type: timeseries, unit: percentunit, w: 12, demo: true, signals: [MT-SSR-02],
+         targets: [{expr: 'min by (cache) (oaef_ssr_cache_hit_ratio{$sel})', legend: '{{cache}}'}]}
+      - {title: Render queue, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-SSR-03],
+         targets: [{expr: 'max by (oaef_site) (oaef_ssr_render_queue{$sel})', legend: '{{oaef_site}}'}]}
+      - {title: Render threads busy, type: timeseries, unit: percentunit, w: 12, thresholds: [0.7, 0.85], demo: true, signals: [MT-SSR-03],
+         targets: [{expr: 'max by (oaef_site) (oaef_ssr_render_threads_busy_ratio{$sel})', legend: '{{oaef_site}}'}]}
+
+  # =====================================================================================================================
+  - id: DSH-20
+    title: Hard limits and cliffs
+    audience: architects, test authority, capacity model owner, providers
+    target: grafana
+    purpose: "Physical layers stop at a limit instead of degrading smoothly. Demand on each layer against its supplier-guaranteed envelope, and the pairs of signals that show a cliff: load keeps rising, throughput stops, latency jumps."
+    variables: [env, site]
+    panels:
+      - {title: Demand / guaranteed envelope by layer, type: bargauge, unit: percentunit, w: 12, h: 10, thresholds: [0.7, 0.9], demo: true, signals: [MT-CAP-12],
+         targets: [{expr: 'max by (oaef_layer, oaef_limit) (oaef_hard_limit_utilization{$sel})', legend: '{{oaef_layer}} / {{oaef_limit}}', instant: true}]}
+      - {title: Demand / envelope over time, type: timeseries, unit: percentunit, w: 12, h: 10, thresholds: [0.7, 0.9], demo: true, signals: [MT-CAP-12],
+         targets: [{expr: 'max by (oaef_layer) (oaef_hard_limit_utilization{$sel})', legend: '{{oaef_layer}}'}]}
+      - {title: "Storage cliff: total IOPS vs worst p99 latency", type: timeseries, unit: short, w: 8, demo: true, signals: [MT-SAN-01, MT-SAN-03],
+         targets: [{expr: 'sum(oaef_storage_volume_iops{$sel})', legend: 'IOPS'},
+                   {expr: '1000 * max(oaef_storage_latency_p99_seconds{$sel})', legend: 'p99 latency (ms)'}]}
+      - {title: "Cache cliff: memory used / maximum vs evictions", type: timeseries, unit: short, w: 8, demo: true, signals: [MT-CACHE-02, MT-CACHE-03],
+         targets: [{expr: '100 * max(redis_memory_used_bytes{$sel} / redis_memory_max_bytes{$sel})', legend: 'memory used (%)'},
+                   {expr: 'sum(rate(redis_evicted_keys_total{$sel}[$__rate_interval]))', legend: 'evictions/s'}]}
+      - {title: "Session-table cliff: firewall sessions / maximum", type: timeseries, unit: percentunit, w: 8, thresholds: [0.8, 0.95], demo: true, signals: [MT-EDGE-09],
+         targets: [{expr: 'max by (oaef_edge_device) (oaef_edge_firewall_sessions_ratio{$sel})', legend: '{{oaef_edge_device}}'}]}
+      - {title: Layers above 85 % of their envelope, type: table, w: 24, demo: true, signals: [MT-CAP-12],
+         targets: [{expr: 'max by (oaef_layer, oaef_limit) (oaef_hard_limit_utilization{$sel}) > 0.85', instant: true}]}
 
   # =====================================================================================================================
   - id: DSH-17

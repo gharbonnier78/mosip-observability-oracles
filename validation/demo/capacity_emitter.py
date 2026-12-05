@@ -4,6 +4,10 @@
 Simulates a step-load run on a bench: warm-up, plateaus at 10 / 20 / 30 / 50 / 70 / 90 % of an assumed bench capacity,
 a stress step at 110 %, then cool-down, with real and synthetic-monitor background traffic, a growing gallery (migration),
 and the capacity-model, segregation and synthetic-monitor signals of observability/catalogue/signals.yaml.
+The platform layers (virtualisation, OS, Kubernetes, database waits, cache, edge appliances, object store, portals,
+backup) each have a demo envelope: smooth below it, a cliff at it (storage IOPS, cache memory, firewall sessions),
+plus scripted incidents: a drive lost at step-50, a pool member down and a backup at step-70, a VM migration and a
+DDoS false positive at stress-110.
 Every number is a DEMO value: none describes a real deployment.
 
 usage: python3 validation/demo/capacity_emitter.py [endpoint] [--minutes 20] [--interval 10] [--dry-run file.json]
@@ -36,6 +40,13 @@ PHASES = [('warm-up', 0.05), ('plateau-10', 0.10), ('plateau-20', 0.20), ('plate
           ('step-70', 0.70), ('step-90', 0.90), ('stress-110', 1.10), ('cool-down', 0.05)]
 TIERS = {'ida-auth': 380.0, 'keymanager': 700.0, 'database': 520.0, 'regproc': 18.0, 'esignet': 60.0, 'portal': 80.0}
 CHECKS = [f'SEG-CHK-{i:02d}' for i in range(1, 13)]
+PLATFORM_EVENTS = {  # phase -> events of the platform layers (catalogue EV-50 to EV-54)
+    'step-50': [('oaef.objectstore.heal.started', {'oaef.objectstore.reason': 'drive-lost', 'oaef.objectstore.objects': 60000})],
+    'step-70': [('oaef.backup.job.started', {'oaef.backup.job': 'db-full', 'oaef.backup.target': 'dedup'})],
+    'step-90': [('oaef.backup.job.finished', {'oaef.backup.job': 'db-full', 'oaef.backup.status': 'success'})],
+    'stress-110': [('oaef.virt.vm.migrated', {'oaef.vm': 'app-07', 'oaef.vhost.from': 'host-07', 'oaef.vhost.to': 'host-03',
+                                              'oaef.virt.reason': 'load-balancing'})],
+}
 MONITORS = {'SYN-01': 0.08, 'SYN-02': 2.5, 'SYN-03': 0.30, 'SYN-04': 0.20, 'SYN-05': 0.6, 'SYN-06': 0.4}
 
 
@@ -208,11 +219,18 @@ def build(store, state, phase, dt):
     state['traffic_bytes'] += auth * dt * 600
     b.gauge('database', 'oaef.db.relation_size', 'By', dict(base, **{'oaef.store.kind': 'identity'}), state['identities'] * 20e3)
     b.gauge('database', 'oaef.db.relation_size', 'By', dict(base, **{'oaef.store.kind': 'traffic'}), state['traffic_bytes'])
+    want = sum(auth * k for k in (30, 6, 2, 4)) + (6000.0 if name == 'step-70' else 0.0)   # step-70: backup reads
+    served = min(want, ENVELOPES[('storage', 'iops')])            # the array stops at its envelope (hard limit)
+    state['iops_total'], state['iops_u'] = want, want / ENVELOPES[('storage', 'iops')]
+    heal_extra = 1.5 if state.get('heal', 0.0) > 0 else 1.0
     for vol, lat0, iops0 in (('db-data', 0.0025, 30), ('db-redo', 0.0008, 6), ('object-store', 0.004, 2), ('logs', 0.003, 4)):
         vl = dict(base, **{'oaef.volume': vol})
-        b.gauge('storage-array', 'oaef.storage.latency_p99', 's', vl, lat0 * (1 + 3 * u_db ** 2) * RNG.uniform(0.95, 1.05))
-        b.gauge('storage-array', 'oaef.storage.volume_iops', '', dict(vl, direction='read'), auth * iops0 * 0.7)
-        b.gauge('storage-array', 'oaef.storage.volume_iops', '', dict(vl, direction='write'), auth * iops0 * 0.3)
+        extra = heal_extra if vol == 'object-store' else 1.0
+        b.gauge('storage-array', 'oaef.storage.latency_p99', 's', vl,
+                lat0 * (1 + 3 * u_db ** 2) * cliff(state['iops_u']) * extra * RNG.uniform(0.95, 1.05))
+        share = served / max(want, 1e-9)
+        b.gauge('storage-array', 'oaef.storage.volume_iops', '', dict(vl, direction='read'), auth * iops0 * 0.7 * share)
+        b.gauge('storage-array', 'oaef.storage.volume_iops', '', dict(vl, direction='write'), auth * iops0 * 0.3 * share)
     for op, rate in hsm_ops.items():
         b.counter('hsm', 'oaef.hsm.operations', '{operation}', dict(base, **{'oaef.hsm.operation': op, 'outcome': 'ok'}), rate * dt)
         b.counter('hsm', 'oaef.hsm.operations', '{operation}', dict(base, **{'oaef.hsm.operation': op, 'outcome': 'error'}),
@@ -243,6 +261,8 @@ def build(store, state, phase, dt):
     b.gauge('regproc', 'mosip.adjudication.oldest_age', 's', base, 3600 + 40 * state['adj'])
     state['pool'] -= enrol * dt * 0.8
     b.gauge('regproc', 'mosip.uin.pool_unused', '', base, state['pool'])
+
+    platform(b, base, name, level, util, hsm_util, auth, state, dt)
 
     # ---------------------------------------------------------------- notifications (segregation: test only to sinks)
     otp = test_rate['auth.otp'] + real_rate['auth.otp']
@@ -299,6 +319,127 @@ def build(store, state, phase, dt):
     return b.payload()
 
 
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Platform layers with hard limits (virtualisation, OS, Kubernetes, database waits, cache, edge appliances, object store,
+# portals, backup). Each layer has a DEMO envelope: below it the signals move smoothly, at it they break (cliff).
+ENVELOPES = {('hsm', 'ops_per_s'): 1200.0, ('storage', 'iops'): 9000.0, ('firewall', 'sessions'): 1.0,
+             ('cache', 'memory'): 1.0, ('load_balancer', 'connections'): 60000.0, ('matcher', 'comparisons_per_s'): 4.0e8}
+
+
+def cliff(u, knee=0.9, steep=25.0):
+    """Multiplier that stays near 1 below the knee and rises steeply past it (hard limit, not a smooth curve)."""
+    return 1.0 + (steep * (u - knee) if u > knee else 0.0)
+
+
+def platform(b, base, name, level, util, hsm_util, auth, state, dt):
+    vms = {'db-01': util['database'], 'db-02': util['database'] * 0.9, 'app-07': util['ida-auth'], 'objstore-02': 0.4}
+    over = 1.5
+    for vm, u in vms.items():
+        vl = dict(base, **{'oaef.vm': vm, 'oaef.vhost': 'host-0' + vm[-1], 'oaef.vcluster': 'cluster-a'})
+        ready = 0.008 + 0.002 * u + (0.08 * (level - 0.85) / 0.25 if level > 0.85 else 0.0)
+        b.gauge('hypervisor', 'oaef.virt.vm.cpu.ready_ratio', '', vl, ready)
+        b.gauge('hypervisor', 'oaef.virt.vm.cpu.costop_ratio', '', vl, ready * 0.25)
+        balloon = 2.0e9 if name == 'stress-110' and vm.startswith('app') else 0.0
+        b.gauge('hypervisor', 'oaef.virt.vm.memory.balloon', 'By', vl, balloon)
+        b.gauge('hypervisor', 'oaef.virt.vm.memory.swapped', 'By', vl, balloon * 0.1)
+        for direction, lat0 in (('read', 0.0012), ('write', 0.0009)):
+            b.gauge('hypervisor', 'oaef.virt.vdisk.latency', 's',
+                    dict(base, **{'oaef.vm': vm, 'oaef.datastore': 'ds-' + vm.split('-')[0], 'direction': direction}),
+                    lat0 * cliff(state['iops_u']) * (1 + u))
+    b.gauge('hypervisor', 'oaef.virt.cluster.cpu.overcommit_ratio', '', dict(base, **{'oaef.vcluster': 'cluster-a'}), over)
+    b.gauge('hypervisor', 'oaef.virt.host.cpu.utilization', '', dict(base, **{'oaef.vhost': 'host-01'}), min(0.3 + 0.6 * level, 0.99))
+
+    # operating system: pressure stall, page faults, file descriptors (counters are cumulative)
+    for node in ('node-1', 'node-2'):
+        nl = dict(base, instance=node)
+        io_wait = 0.02 + 0.25 * max(0.0, state['iops_u'] - 0.6)
+        mem_wait = 0.0 + (0.15 if name == 'stress-110' else 0.0)
+        cpu_wait = 0.01 + 0.3 * max(0.0, util['ida-auth'] - 0.7)
+        b.counter('node', 'node_pressure_io_waiting', 's', nl, io_wait * dt)
+        b.counter('node', 'node_pressure_memory_waiting', 's', nl, mem_wait * dt)
+        b.counter('node', 'node_pressure_cpu_waiting', 's', nl, cpu_wait * dt)
+        state['pgmaj'] = state.get('pgmaj', 0.0) + (1.0 + (300.0 if name == 'stress-110' else 0.0)) * dt
+        b.gauge('node', 'node_vmstat_pgmajfault', '', nl, state['pgmaj'])
+        b.gauge('node', 'node_filefd_allocated', '', nl, 6000 + 40000 * level)
+        b.gauge('node', 'node_filefd_maximum', '', nl, 524288)
+
+    # Kubernetes control plane: allocatable exhausted during the last steps (pending pods)
+    pending = 0.0 if level < 0.85 else (3.0 if level < 1.0 else 9.0)
+    for phase, n in (('Running', 180.0), ('Pending', pending)):
+        b.gauge('kube-control-plane', 'kube_pod_status_phase', '', dict(base, namespace='ida', phase=phase), n)
+    b.histogram('kube-control-plane', 'apiserver_request_duration', dict(base, verb='LIST', resource='pods'),
+                40 * dt, 0.05 * (1 + pending / 3))
+
+    # database waits and commit latency
+    u_db = util['database']
+    for wc, w in (('User I/O', 0.4 * cliff(state['iops_u'])), ('Commit', 0.2 * cliff(state['iops_u'])),
+                  ('Cluster', 0.3 * (1 + 4 * u_db ** 2)), ('Concurrency', 0.1 * (1 + 3 * u_db ** 3))):
+        b.counter('database', 'oaef.db.wait', 's', dict(base, instance='db-1', wait_class=wc), w * u_db * dt)
+    b.histogram('database', 'oaef.db.commit.latency', dict(base, instance='db-1'), auth * 3 * dt,
+                0.0008 * cliff(state['iops_u']), 0.3)
+
+    # cache: working set grows with load; at the maximum memory the evictions start and hits fall (cliff)
+    maxmem = 8.0e9
+    state['cache_used'] = min(maxmem, 3.0e9 + 5.6e9 * level)
+    full = state['cache_used'] >= maxmem
+    hit = 0.95 if not full else 0.72
+    ops = auth * 4
+    cl = dict(base, instance='cache-1')
+    b.gauge('redis', 'redis_memory_used', 'By', cl, state['cache_used'])
+    b.gauge('redis', 'redis_memory_max', 'By', cl, maxmem)
+    b.counter('redis', 'redis_evicted_keys', '{key}', cl, (ops * 0.2 if full else 0.0) * dt)
+    b.counter('redis', 'redis_keyspace_hits', '{hit}', cl, ops * hit * dt)
+    b.counter('redis', 'redis_keyspace_misses', '{miss}', cl, ops * (1 - hit) * dt)
+    for cmd, share, lat in (('get', 0.8, 0.00008), ('set', 0.2, 0.0001)):
+        n = ops * share * dt
+        b.counter('redis', 'redis_commands', '{call}', dict(cl, cmd=cmd), n)
+        b.counter('redis', 'redis_commands_duration', 's', dict(cl, cmd=cmd), n * lat * (3.0 if full else 1.0))
+
+    # edge appliances: pool member lost in step-70, firewall session table full at stress, DDoS false positive at stress
+    for m in ('auth-1', 'auth-2', 'auth-3'):
+        up = 0.0 if (name == 'step-70' and m == 'auth-3') else 1.0
+        b.gauge('edge-appliances', 'oaef.edge.pool.member.up', '', dict(base, **{'oaef.edge.device': 'lb-1', 'pool': 'auth', 'member': m}), up)
+    b.histogram('edge-appliances', 'oaef.edge.waf.inspection', dict(base, **{'oaef.edge.device': 'waf-1'}), auth * dt,
+                0.002 * (1 + level), 0.4)
+    b.gauge('edge-appliances', 'oaef.edge.ddos.mitigation.active', '',
+            dict(base, **{'oaef.edge.device': 'ddos-1', 'protection': 'http-flood'}), 1.0 if name == 'stress-110' else 0.0)
+    sessions = min(1.0, 0.15 + 0.8 * level)
+    b.gauge('edge-appliances', 'oaef.edge.firewall.sessions_ratio', '', dict(base, **{'oaef.edge.device': 'fw-1'}), sessions)
+
+    # object store: a drive is lost at step-50, healing competes with the load until it drains
+    if name == 'step-50' and not state.get('healed'):
+        state['heal'] = max(state.get('heal', 0.0), 60000.0)
+        state['healed'] = True
+    state['heal'] = max(0.0, state.get('heal', 0.0) - 150.0 * dt)
+    b.gauge('object-store', 'oaef.objectstore.heal.pending_objects', '{object}', base, state['heal'])
+
+    # portals: render time per page, caches (cold after warm-up), queue past the knee
+    u_p = util['portal']
+    for page, base_lat in (('home', 0.08), ('status', 0.15), ('profile', 0.22)):
+        b.histogram('portal', 'oaef.ssr.render.duration', dict(base, **{'oaef.site': 'citizen-portal', 'page': page}),
+                    40 * level * dt + 1, base_lat * queueing(min(u_p, 0.97)) * (2.0 if name == 'warm-up' else 1.0))
+    for cache, hr in (('page', 0.6), ('fragment', 0.92)):
+        b.gauge('portal', 'oaef.ssr.cache.hit_ratio', '', dict(base, **{'oaef.site': 'citizen-portal', 'cache': cache}),
+                hr * (0.35 if name == 'warm-up' else 1.0))
+    b.gauge('portal', 'oaef.ssr.render.queue', '{request}', dict(base, **{'oaef.site': 'citizen-portal'}), max(0.0, (u_p - 0.85) * 400))
+    b.gauge('portal', 'oaef.ssr.render.threads_busy_ratio', '', dict(base, **{'oaef.site': 'citizen-portal'}), min(u_p * 1.05, 1.0))
+
+    # backup: a full database backup runs during step-70 (window overlapping the load)
+    running = name == 'step-70'
+    b.gauge('backup', 'oaef.backup.throughput_bytes_per_second', '', dict(base, **{'oaef.backup.job': 'db-full'}), 4.0e8 if running else 0.0)
+    b.gauge('backup', 'oaef.backup.job.duration', 's', dict(base, **{'oaef.backup.job': 'db-full', 'target': 'dedup'}), 14400.0)
+    b.gauge('backup', 'oaef.backup.restore.duration', 's', dict(base, **{'oaef.backup.job': 'db-full'}), 21600.0)
+
+    # hard limits: demand / supplier-guaranteed envelope (capacity-model job)
+    demand = {('hsm', 'ops_per_s'): hsm_util * 1200.0, ('storage', 'iops'): state['iops_total'],
+              ('firewall', 'sessions'): sessions, ('cache', 'memory'): state['cache_used'] / maxmem,
+              ('load_balancer', 'connections'): 8000 + 40000 * level,
+              ('matcher', 'comparisons_per_s'): state['migration_rps'] * state['gallery'] * 0.5}
+    for (layer, limit), env in ENVELOPES.items():
+        b.gauge('oaef-capacity-model', 'oaef.hard_limit.utilization', '',
+                dict(base, **{'oaef.layer': layer, 'oaef.limit': limit}), demand[(layer, limit)] / env)
+
 def event(name, attributes):
     return {'resourceLogs': [{'resource': {'attributes': attrs({'service.name': 'oaef-loadgen', 'service.namespace': 'oaef-demo'})},
                               'scopeLogs': [{'scope': {'name': 'oaef-capacity-demo'}, 'logRecords': [{
@@ -352,6 +493,8 @@ def main():
             print(f'phase {phase[0]} ({phase[1]:.0%} of demo capacity)')
             post(endpoint, '/v1/logs', event('oaef.load.phase.started', {'oaef.load.phase': phase[0],
                                                                          'oaef.load.target_rps': CAPACITY_RPS * phase[1]}))
+            for ev, attrs_ in PLATFORM_EVENTS.get(phase[0], []):
+                post(endpoint, '/v1/logs', event(ev, attrs_))
             last_phase = phase
         status = post(endpoint, '/v1/metrics', build(store, state, phase, a.interval))
         print(f'  t+{elapsed:5.0f}s metrics HTTP {status}')
