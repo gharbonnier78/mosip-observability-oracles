@@ -40,6 +40,10 @@ probes:
   - {id: PRB-22, probe: "IAM metrics and events (e.g. Keycloak metrics and event listener)", collects: "token requests, logins, failures, sessions", signals: [MT-SEC-04, SIEM-01, SIEM-02], platforms: [perf, preprod, prod], owner: "supplier of the IAM", status: config}
   - {id: PRB-29, probe: "Kubernetes API audit log -> SIEM", collects: "exec, secret reads, RBAC changes, admission denials", signals: [LG-09, SIEM-15], platforms: [preprod, prod], owner: security operations, status: config}
   - {id: PRB-32, probe: "network switches and inter-site links (SNMP, link probes)", collects: "uplink utilisation, drops, inter-site RTT and loss", signals: [MT-NET-04], platforms: [dr-test, preprod, prod], owner: network team, status: vendor}
+  - {id: PRB-38, probe: "hypervisor performance API -> exporter (per VM, host, datastore, cluster) + events -> collector", collects: "CPU ready and co-stop, ballooning and swapping, virtual-disk latency, host CPU, overcommit; VM migrations and HA restarts", signals: [MT-VIRT-01, MT-VIRT-02, MT-VIRT-03, MT-VIRT-04, MT-VIRT-05, EV-50, EV-51], platforms: [perf, preprod, prod], owner: platform team, status: vendor}
+  - {id: PRB-39, probe: "backup software API / job reports -> exporter + events", collects: "job duration and throughput, restore tests, failures; job start and end as events", signals: [MT-BKP-01, MT-BKP-02, MT-BKP-03, EV-52, EV-53], platforms: [perf, preprod, prod], owner: platform team, status: vendor}
+  - {id: PRB-40, probe: "portal platform metrics endpoint (render timers, caches, thread pools) + agent spans", collects: "server render time per page, cache hit ratios, render queue and threads", signals: [MT-SSR-01, MT-SSR-02, MT-SSR-03], platforms: [int, perf, preprod, prod], owner: "supplier of the portals", status: build}
+  - {id: PRB-41, probe: "Kubernetes API server and scheduler metrics endpoints", collects: "API request latency and errors, scheduling attempts and latency", signals: [MT-K8S-02], platforms: [perf, preprod, prod], owner: platform team, status: config}
   - {id: PRB-33, probe: "time synchronisation (chrony / NTP)", collects: "clock offset of nodes, stations, generators", signals: [MT-NET-05], platforms: [dev, int, perf, dr-test, preprod, prod], owner: platform team, status: available}
 
   # ------------------------------------------------------------------ test tooling and model
@@ -59,7 +63,7 @@ probes:
 phasing:   # which probes must exist before a platform can produce capacity evidence
   dev:     [PRB-01, PRB-02, PRB-04, PRB-05, PRB-24, PRB-25, PRB-28, PRB-33]
   int:     [PRB-01, PRB-02, PRB-04, PRB-05, PRB-07, PRB-08, PRB-09, PRB-13, PRB-20, PRB-21, PRB-24, PRB-25, PRB-26, PRB-28, PRB-33]
-  perf:    "int + PRB-03, PRB-06, PRB-10, PRB-11, PRB-12, PRB-16, PRB-18 (host side at least), PRB-19 (if a real HSM is present), PRB-23, PRB-27, PRB-34"
+  perf:    "int + PRB-03, PRB-06, PRB-10, PRB-11, PRB-12, PRB-16, PRB-18 (host side at least), PRB-19 (if a real HSM is present), PRB-23, PRB-27, PRB-34, PRB-38, PRB-39, PRB-40, PRB-41"
   dr-test: "perf + PRB-32"
   preprod: "perf + PRB-14, PRB-15, PRB-17, PRB-18 (array side), PRB-19, PRB-22, PRB-29, PRB-35, PRB-36"
   prod:    "preprod + PRB-30, PRB-31, PRB-37"

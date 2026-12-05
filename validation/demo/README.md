@@ -61,7 +61,7 @@ Last rehearsal: 2026-10-19, GitHub Codespaces (universal:2 image), `grafana/otel
 
 ## D. Capacity and segregation dashboards (no MOSIP needed)
 
-The stack provisions the 16 OAEF dashboards (Grafana folder **OAEF**) generated from `observability/catalogue/dashboards.yaml`.
+The stack provisions the OAEF dashboards (18 with DSH-19 portals and DSH-20 hard limits) (Grafana folder **OAEF**) generated from `observability/catalogue/dashboards.yaml`.
 `validation/demo/capacity_emitter.py` simulates a step-load run on a bench (warm-up, plateaus 10 / 20 / 30 %, steps to 110 %,
 cool-down) with real and synthetic-monitor background traffic, a growing gallery, and the capacity-model, segregation and
 monitor signals. All values are synthetic demo values.
@@ -71,7 +71,11 @@ python3 validation/demo/capacity_emitter.py http://localhost:4318 --minutes 20  
 bash validation/demo/check_capacity.sh                                              # provisioning + key series, ends with RESULT
 ```
 Open **Dashboards → OAEF → DSH-03 Load-test run cockpit** while the emitter runs (load phases appear as annotations), then
-DSH-01, DSH-02 (real traffic only), DSH-11, DSH-12 and DSH-14. Panels marked "no data in the Codespaces demo" need real exporters.
+DSH-01, DSH-02 (real traffic only), DSH-11, DSH-12 and DSH-14. The platform layers have demo envelopes and scripted
+incidents: watch DSH-20 (storage IOPS stop at the envelope while latency jumps; the cache fills and evictions start; the
+firewall session table reaches 100 %), DSH-06 (CPU ready, pressure stall, pending pods), DSH-07 (database waits, cache),
+DSH-09 (object store healing after the drive lost at step-50, backup at step-70) and DSH-19 (portal rendering).
+`python3 tools/check_signal_contracts.py --emitter` checks offline that every demo panel and contract has its series. Panels marked "no data in the Codespaces demo" need real exporters.
 
 Status: dashboards, rules and emitter pass `tools/check_catalogue.py` (references, PromQL syntax, generated files up to date)
 and an offline dry run; **not yet rehearsed against the live image** — run `check_capacity.sh` once in the Codespace and record

@@ -1,0 +1,42 @@
+# Load shapes for capacity runs, as fractions of a reference rate (the predicted knee on benches, the target elsewhere).
+# Open arrival-rate model only: the generator sends at the scheduled rate whatever the response time.
+# Each phase: name, fraction of the reference rate at its end, duration in minutes, ramp (true = linear from the previous
+# rate, false = step). Generated with load/loadshape_schedule.py into a JMeter Open Model schedule or k6 stages.
+apiVersion: oaef/v1
+kind: LoadShapes
+shapes:
+  LS-STEP:   # knee search on benches
+    - {name: warm-up, rate: 0.05, min: 15}
+    - {repeat: {from: 0.10, to: 1.00, step: 0.10, min: 20, name: "step-{pct}"}}
+    - {name: stress-120, rate: 1.20, min: 10}
+    - {name: cool-down, rate: 0.05, min: 15}
+  LS-ACC:    # acceptance points
+    - {name: warm-up, rate: 0.05, min: 15}
+    - {name: plateau-10, rate: 0.10, min: 60}
+    - {name: plateau-20, rate: 0.20, min: 60}
+    - {name: plateau-30, rate: 0.30, min: 60}
+    - {name: cool-down, rate: 0.05, min: 15}
+  LS-GOLIVE:
+    - {name: warm-up, rate: 0.10, min: 15}
+    - {name: plateau-50, rate: 0.50, min: 60}
+    - {name: plateau-70, rate: 0.70, min: 60}
+    - {name: plateau-100, rate: 1.00, min: 60}
+    - {name: peak-120, rate: 1.20, min: 20}
+    - {name: cool-down, rate: 0.10, min: 15}
+  LS-SPIKE:  # partner bursts
+    - {name: base-50, rate: 0.50, min: 15}
+    - {name: burst-1, rate: 1.50, min: 5}
+    - {name: base-50b, rate: 0.50, min: 10}
+    - {name: burst-2, rate: 1.50, min: 5}
+    - {name: base-50c, rate: 0.50, min: 10}
+    - {name: burst-3, rate: 1.50, min: 5}
+    - {name: cool-down, rate: 0.10, min: 10}
+  LS-OVER:   # overload and recovery
+    - {name: base-100, rate: 1.00, min: 15}
+    - {name: over-130, rate: 1.30, min: 10}
+    - {name: over-150, rate: 1.50, min: 10}
+    - {name: recover-70, rate: 0.70, min: 20}
+  LS-FAIL:   # steady load, fault injected by the run book at t + 20 min
+    - {name: steady, rate: 0.70, min: 20}
+    - {name: fault, rate: 0.70, min: 30}
+    - {name: restored, rate: 0.70, min: 20}
