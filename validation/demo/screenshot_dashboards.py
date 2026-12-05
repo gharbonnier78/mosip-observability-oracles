@@ -9,6 +9,7 @@ Requires: pip install playwright && playwright install chromium
 import argparse
 import base64
 import json
+import re
 import os
 import pathlib
 import time
@@ -83,10 +84,10 @@ def main():
         if tempo:
             for q, name in (('{ status = error }', 'drill-1-failed-traces.png'), ('{ duration > 2s }', 'drill-2-slow-traces.png')):
                 explore(tempo, q, name, 'traceql')
-            try:
-                found = api(a.grafana, f"/api/datasources/proxy/uid/{tempo['uid']}/api/search?" + urllib.parse.urlencode(
-                    {'q': '{ status = error && resource.service.name = "ida-auth" }', 'limit': 5}), auth)
-                tid = found['traces'][0]['traceID']
+            try:   # take the first failed transaction of the authentication service from the trace table
+                explore(tempo, '{ status = error && resource.service.name = "ida-auth" }', 'drill-0-failed-auth.png', 'traceql')
+                link = page.locator('a').filter(has_text=re.compile(r'^[0-9a-f]{16,32}$')).first
+                tid = link.inner_text(timeout=5000).strip()
                 explore(tempo, tid, 'drill-3-failed-trace.png', 'traceql')
                 if loki:
                     explore(loki, '{service_name="ida-auth"} | trace_id="%s"' % tid, 'drill-4-trace-logs.png')
