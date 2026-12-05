@@ -1,0 +1,58 @@
+# Runs the capacity demo on a GitHub-hosted runner (no Codespace needed): starts the demo stack, replays the NIN-001
+# journey, plays a synthetic capacity run, evaluates the signal contracts live, and screenshots every dashboard.
+# Results: job summary + artifact "capacity-demo" (check log, contract verdicts, screenshots).
+name: capacity-demo
+on:
+  workflow_dispatch:
+    inputs:
+      minutes: {description: "Length of the synthetic run (minutes)", default: "12"}
+  push:
+    branches: [capacity-platform-signals]
+    paths: ['validation/demo/**', 'observability/**', 'oracles/**', 'tools/**', '.github/workflows/demo-capacity.yml']
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GF_ADMIN_PASSWORD: ci-demo-only
+      MINUTES: ${{ github.event.inputs.minutes || '12' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Tools
+        run: |
+          pip install pyyaml promql-parser playwright
+          python -m playwright install --with-deps chromium
+      - name: Offline checks
+        run: |
+          python tools/check_catalogue.py
+          python tools/check_signal_contracts.py --emitter
+      - name: Start the demo stack
+        run: |
+          docker compose -f validation/demo/docker-compose.yml up -d
+          for i in $(seq 1 90); do curl -sf http://localhost:3000/api/health && break; sleep 2; done
+      - name: Replay the NIN-001 journey
+        run: python validation/replay_nin001.py oracles/examples/NIN-001.otlp-example.json http://localhost:4318 | tee replay.log
+      - name: Synthetic capacity run, series and live contracts
+        run: bash validation/demo/check_capacity.sh http://localhost:3000 http://localhost:4318 "$MINUTES" | tee check_capacity.log
+      - name: Screenshots
+        if: always()
+        run: |
+          TRACE=$(grep -oiE 'trace id[^0-9a-f]*[0-9a-f]{32}' replay.log | grep -oE '[0-9a-f]{32}' | head -1 || true)
+          python validation/demo/screenshot_dashboards.py http://localhost:3000 screenshots ${TRACE:+--trace $TRACE} --range 30m
+      - name: Summary
+        if: always()
+        run: |
+          { echo '## Capacity demo'; echo '```'; tail -40 check_capacity.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capacity-demo
+          path: |
+            check_capacity.log
+            replay.log
+            screenshots/
+          retention-days: 14
