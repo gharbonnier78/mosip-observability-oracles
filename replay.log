@@ -1,0 +1,5 @@
+traces   HTTP 200
+logs     HTTP 200
+metrics  HTTP 200
+replayed trace id: 4c8bf7a1c7f3b5a56dcb090a5d0ffe59
+packet-receiver span id: 4eac865f031d7e81
