@@ -1,0 +1,62 @@
+== grafana health: {"database":"ok","version":"13.3.2","commit":"bd754986872f554d30a147ebd605a7fe15881a28"}
+== provisioned OAEF dashboards
+OAEF · DSH-01 Capacity overview
+OAEF · DSH-02 Service levels (real traffic only)
+OAEF · DSH-03 Load-test run cockpit
+OAEF · DSH-04 Capacity model and unit costs
+OAEF · DSH-05 Edge, appliances and partners
+OAEF · DSH-06 Compute and JVM
+OAEF · DSH-07 Databases
+OAEF · DSH-08 Messaging and pipelines
+OAEF · DSH-09 Storage and network
+OAEF · DSH-10 HSM and key management
+OAEF · DSH-11 Biometrics (ABIS, SDK, accuracy at scale)
+OAEF · DSH-12 Migration progress
+OAEF · DSH-13 Business process (enrolment to NIN)
+OAEF · DSH-14 Test segregation and data hygiene
+OAEF · DSH-15 Synthetic monitoring
+OAEF · DSH-16 Observability pipeline health
+OAEF · DSH-19 Portals (server-side rendering)
+OAEF · DSH-20 Hard limits and cliffs
+== synthetic run (12 min)
+  t+  701s metrics HTTP 200
+  t+  711s metrics HTTP 200
+done
+== waiting 30 s for ingestion
+oaef_red_calls_total                             48 series
+oaef_red_duration_seconds_bucket                 280 series
+oaef_loadgen_requests_sent_total                 8 series
+oaef_resource_utilization                        13 series
+oaef_broker_oldest_message_age_seconds           2 series
+oaef_storage_latency_p99_seconds                 4 series
+mosip_abis_search_duration_seconds_bucket        20 series
+mosip_migration_records_total                    2 series
+oaef_segregation_check_violations                12 series
+oaef_synthetic_probe_success                     6 series
+oaef_virt_vm_cpu_ready_ratio                     4 series
+node_pressure_io_waiting_seconds_total           2 series
+redis_memory_used_bytes                          1 series
+oaef_db_commit_latency_seconds_bucket            10 series
+oaef_ssr_render_duration_seconds_bucket          30 series
+oaef_hard_limit_utilization                      6 series
+== labels on oaef_red_calls_total: ["__name__","cloud_region","deployment_environment_name","instance","job","oaef_flow","oaef_traffic_class","service_instance_id","service_name","service_namespace","span_kind","span_name","status_code"]
+== platform signal contracts (live)
+contracts: 14
+SIG-VIRT    READY                  4 series 
+SIG-OS      READY                  2 series 
+SIG-K8S     READY                  1 series 
+SIG-RED     READY                  24 series 
+SIG-DB      READY                  4 series 
+SIG-CACHE   READY                  1 series 
+SIG-EDGE    READY                  1 series 
+SIG-SAN     READY                  4 series 
+SIG-OBJ     READY                  1 series 
+SIG-MQ      READY                  2 series 
+SIG-SSR     READY                  3 series 
+SIG-BKP     READY                  1 series 
+SIG-HSM     READY                  3 series 
+SIG-LIMITS  READY                  6 series 
+RESULT: PASS
+== summary
+dashboards provisioned : 18 (expected 18)
+RESULT: PASS
