@@ -76,6 +76,30 @@ Audit events (WP0-SW-05) reuse these names, so one audit row ↔ one event ↔ o
 
 *Profiles* is the OTel profiling signal (CPU / memory samples per stack frame); it is not yet stable. Profiles carry the same resource attributes as the other signals (env, site, service) and `span_id` on samples, so the profile of a slow span can be opened from the trace. In OAEF they are **informative evidence** attached to the report when a span exceeds its budget; they never decide a verdict.
 
+### 2.6 Capacity, traffic class and test-data segregation (proposed, catalogue v0.1.0)
+
+Added for `observability/catalogue/` (capacity evidence, service levels on real traffic, segregation). All low-cardinality
+unless stated. Metric labels in **bold** extend the WP0-DQ-03 whitelist.
+
+| Attribute | Level | Values / example | Set by | Why |
+|---|---|---|---|---|
+| **`oaef.traffic.class`** | span, log, event, metric label | `real`, `test`, `synthetic_monitor` | API gateway from the **authenticated client identity** (never from a client header); propagated in context and broker headers | SLIs on real traffic only; segregation checks; SIEM tagging |
+| **`oaef.flow`** | span, metric label | `auth.otp`, `auth.demo`, `auth.bio`, `ekyc`, `esignet.login`, `portal.read`, `enrol.upload`, `enrol.processing`, `backoffice.search`, `migration`, … (≤ 20 values) | gateway route mapping; services for internal flows | demand, unit cost and objectives per flow |
+| `oaef.request.criticality` | span | `critical_plus`, `critical`, `sheddable_plus`, `sheddable` | gateway / batch schedulers | load shedding order under overload |
+| `oaef.test.kind` | baggage → span | `functional`, `capacity`, `soak`, `failover`, `probe`, `security` | test tooling | sampling policy, SIEM handling |
+| `oaef.test.window.id` | baggage → span, event | `TW-…` | test-window calendar | SIEM correlation (SIEM-30…38) |
+| `oaef.load.profile`, `oaef.load.phase`, `oaef.load.target_rps` | event (EV-20/21) | `step-load`, `plateau-20`, `80.0` | load generator | phase annotations, run evidence |
+| `oaef.data.tier` | resource / event | `N1e6-D30` (identities, days of traffic) | environment snapshot | comparability of runs |
+| `oaef.dataset.id` | event (EV-40/41) | generator version + seed | data loader | dataset register, purge |
+| `oaef.identity.range` | span (never metric) | `test`, `real` | IDA / ID repository extension, computed where the identifier is visible, without exposing it | SIEM-32/33, SEG-CHK-08 |
+| **`mosip.auth.type`**, **`mosip.auth.result`** | span, metric label | `otp`, `demo`, `bio`, `ekyc` / `success`, `failure` | IDA extension (WP0-SW-02) | outcome per authentication type |
+| **`mosip.partner.category`** | metric label (edge only) | `bank`, `telco`, `agency`, `relying_party`, `test` | gateway | partner volumes without partner ids in metrics |
+| **`oaef.tier`**, **`oaef.resource`**, **`oaef.queue`**, **`oaef.volume`** | metric label | `ida-auth` / `cpu` / `regproc-bus` / `db-redo` | recording rules, exporters | capacity model views |
+
+Rules: `mosip.partner_id` stays a span attribute; as a metric label it is allowed **only** on edge metrics with a bounded
+partner list (MT-EDGE-07). Inbound `baggage` is accepted only from test clients and only for whitelisted keys
+(`cicd.pipeline.run.id`, `test.case.name`, `test.suite.name`, `oaef.test.kind`, `oaef.test.window.id`).
+
 ## 3. Flow of values: environment configuration manager → telemetry
 
 ```

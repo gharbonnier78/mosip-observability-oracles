@@ -1,0 +1,64 @@
+# OAEF security-event catalogue — events the platform must deliver to the SIEM, the detections they feed,
+# and how TEST activity is handled so that tests are neither mistaken for attacks nor used to hide one.
+#
+# Rule zero: test activity is TAGGED, never SUPPRESSED. Every detection still runs on test traffic; an event inside a declared
+# test window, from a declared test identity / partner / source, is enriched with oaef.test.window.id and routed to the
+# "expected test" queue at a lower severity. The same event outside a window, or from an undeclared source, raises an alert.
+#
+# Fields: names follow OpenTelemetry / common SIEM conventions (event.category, event.action, event.outcome, source.ip,
+# user.id ...); the SIEM ingestion maps them to its own schema. Never personal data: NIN / VID only as the platform's salted
+# hash (mosip.uin_hash), never names, phone numbers, e-mail addresses or biometrics (WP0-SEC-01).
+#
+# severity: info · low · medium · high · critical      delivery: stream (near real time) · batch (hourly or daily)
+apiVersion: oaef/v1
+kind: SecurityEventCatalogue
+metadata: {id: oaef-siem-events, version: 0.1.0, status: draft for review}
+
+common_fields: ["@timestamp", event.category, event.action, event.outcome, severity, service.name, deployment.environment.name, cloud.region, trace_id, source.ip, user.id or mosip.partner_id, oaef.traffic.class, oaef.test.window.id, reason.code]
+
+events:
+  # ------------------------------------------------------------ identity and access
+  - {id: SIEM-01, category: authentication, event: "operator / administrator login success, failure, MFA failure, lockout", source: "IAM event listener (PRB-22)", detection: "brute force on accounts; logins outside working hours; impossible travel between sites", severity: medium, delivery: stream}
+  - {id: SIEM-02, category: iam, event: "role granted, privileged account created, service account created, client secret rotated", source: "IAM admin events (PRB-22)", detection: "privilege escalation without change ticket", severity: high, delivery: stream}
+  - {id: SIEM-03, category: authentication, event: "partner request rejected: invalid signature, expired / revoked certificate, unknown partner, policy violation", source: "API gateway + IDA errors (PRB-13, PRB-01)", detection: "credential misuse or misconfigured partner; spikes per partner", severity: medium, delivery: stream}
+  - {id: SIEM-04, category: network, event: "partner volume outside its baseline; quota exceeded (HTTP 429) bursts", source: "gateway metrics and logs (MT-EDGE-06, MT-EDGE-07)", detection: "abuse or runaway client; partner bursts", severity: medium, delivery: stream}
+  - {id: SIEM-05, category: authentication, event: "authentication failure rate per partner and per identity hash above threshold", source: "IDA spans / RED metrics (MT-APP-04)", detection: "enumeration of identifiers; brute force on OTP or demographic matching", severity: high, delivery: stream}
+  - {id: SIEM-06, category: authentication, event: "OTP generation rate per identity hash or per destination hash above threshold; OTP validation failures", source: "IDA / OTP manager / notifier (PRB-01)", detection: "OTP flooding, SMS pumping", severity: high, delivery: stream}
+  - {id: SIEM-07, category: data_access, event: "e-KYC data released per partner per hour outside baseline", source: "IDA e-KYC spans (PRB-01)", detection: "bulk extraction through a legitimate partner", severity: high, delivery: stream}
+  - {id: SIEM-08, category: authentication, event: "OIDC anomalies: invalid client assertion, redirect URI mismatch, token replay, consent anomalies", source: "eSignet logs (PRB-01)", detection: "relying-party impersonation", severity: medium, delivery: stream}
+
+  # ------------------------------------------------------------ perimeter
+  - {id: SIEM-09, category: intrusion_detection, event: "WAF blocks by category (injection, protocol anomaly, bot), challenge outcomes", source: "WAF (PRB-14)", detection: "attack campaigns; false positives on legitimate partners", severity: medium, delivery: stream}
+  - {id: SIEM-10, category: network, event: "DDoS mitigation start / stop, connection and handshake floods", source: "DDoS protection, load balancer (PRB-14, PRB-15)", detection: "volumetric or application-layer attack", severity: high, delivery: stream}
+  - {id: SIEM-11, category: network, event: "firewall denies, unexpected egress destinations, new outbound flows", source: "firewalls (PRB-15)", detection: "exfiltration, lateral movement, misconfiguration", severity: high, delivery: stream}
+
+  # ------------------------------------------------------------ keys, data, platform
+  - {id: SIEM-12, category: configuration, event: "HSM failed operations, key used by an unexpected application, administrative actions, key generation / rotation / deletion", source: "HSM audit log + key manager logs (PRB-19)", detection: "key misuse; unauthorised key lifecycle action", severity: critical, delivery: stream}
+  - {id: SIEM-13, category: data_access, event: "back-office bulk searches, exports, biometric views, after-hours access, unusual volume per operator", source: "portal and back-office audit (AUD-01)", detection: "insider data harvesting", severity: high, delivery: stream}
+  - {id: SIEM-14, category: database, event: "privileged sessions, DDL, direct DML on registry tables, access from non-application hosts", source: "database activity monitoring + database audit", detection: "tampering with the registry outside the application", severity: critical, delivery: stream}
+  - {id: SIEM-15, category: process, event: "Kubernetes exec into pods, secret reads, RBAC changes, privileged pods, unsigned image rejected", source: "Kubernetes API audit (PRB-29)", detection: "container breakout attempts, credential theft", severity: high, delivery: stream}
+  - {id: SIEM-16, category: configuration, event: "GitOps sync, manual drift detected, configuration change in production", source: "GitOps controller + drift check (WP0-INF-07/08)", detection: "unauthorised change", severity: medium, delivery: stream}
+  - {id: SIEM-17, category: configuration, event: "audit-trail gaps, audit count mismatch database vs audit tenant, delete attempt on locked evidence", source: "audit completeness check (AUD-02), object lock (WP0-INF-02)", detection: "audit tampering", severity: critical, delivery: stream}
+  - {id: SIEM-18, category: intrusion_detection, event: "fraud-management alerts: suspicious enrolment patterns, operator anomalies, repeated duplicate attempts", source: "fraud management (PRB-35)", detection: "identity fraud", severity: high, delivery: stream}
+  - {id: SIEM-19, category: process, event: "adjudication decision outside policy or by an unauthorised role", source: "adjudication events (EV-07)", detection: "insider manipulation of de-duplication", severity: high, delivery: stream}
+  - {id: SIEM-20, category: host, event: "registration station anomalies: unmapped machine, clock skew, packets from deactivated machines, abnormal operator volume", source: "registration processing + station telemetry (PRB-30)", detection: "rogue station", severity: high, delivery: stream}
+  - {id: SIEM-21, category: network, event: "certificate close to expiry; TLS downgrade attempts", source: "synthetic monitors, load balancer (PRB-17, PRB-14)", detection: "outage risk; downgrade attack", severity: medium, delivery: batch}
+  - {id: SIEM-22, category: data_access, event: "telemetry PII scan hit (a clear identifier found in a span or log)", source: "PII scan (WP0-SEC-01)", detection: "privacy incident in the observability stack", severity: high, delivery: stream}
+
+  # ------------------------------------------------------------ test activity and segregation
+  - {id: SIEM-30, category: process, event: "test window opened / closed: window id, test kind, declared partners, source ranges, expected rate, end time", source: "test-window calendar (EV-30, EV-31)", detection: "context for every other rule", severity: info, delivery: stream}
+  - {id: SIEM-31, category: authentication, event: "test partner credential used outside any open test window", source: "gateway (traffic class = test) correlated with SIEM-30", detection: "leaked or misused test credential", severity: high, delivery: stream}
+  - {id: SIEM-32, category: data_access, event: "test partner presented an identifier outside the test range", source: "IDA extension flag oaef.identity.range = real on traffic class = test", detection: "test channel used to reach real identities", severity: critical, delivery: stream}
+  - {id: SIEM-33, category: data_access, event: "real partner presented a test-range identifier", source: "IDA extension flag oaef.identity.range = test on traffic class = real", detection: "test identity used outside testing (misuse or leak)", severity: high, delivery: stream}
+  - {id: SIEM-34, category: network, event: "traffic from declared load-generator sources without test classification", source: "gateway logs vs test-window sources", detection: "classification gap or spoofed source", severity: medium, delivery: stream}
+  - {id: SIEM-35, category: iam, event: "test identity created, reactivated or modified without an approval reference", source: "test-identity lifecycle audit (AUD-03)", detection: "uncontrolled test data in production", severity: high, delivery: stream}
+  - {id: SIEM-36, category: data_access, event: "notification for a test identity sent to a destination that is not a sink", source: "notifier (MT-APP-05, SEG-CHK-04)", detection: "test traffic reaching real people", severity: high, delivery: stream}
+  - {id: SIEM-37, category: data_access, event: "de-duplication candidate links a test identity and a real identity", source: "de-duplication events (EV-05, SEG-CHK-06)", detection: "segregation breach in the gallery", severity: high, delivery: stream}
+  - {id: SIEM-38, category: data_access, event: "synthetic data found in production after a purge certificate", source: "segregation checker (MT-SEG-05)", detection: "incomplete purge", severity: critical, delivery: batch}
+
+soc_handling:
+  in_window: "Match on oaef.test.window.id + declared partners / sources: keep the event, tag it 'expected test', lower severity by one level, count it in the test-window report (RPT-08). Detections still evaluate."
+  out_of_window: "No match: normal severity and routing. SIEM-31 / SIEM-34 fire on any test-class activity without an open window."
+  attack_during_test: "Any event that does not come from a declared test source keeps its normal severity even inside a window: the window never covers undeclared sources."
+  rate_based_rules: "Load tests exceed volume baselines by design. Inside a window, volume rules for the declared partners compare with the window's expected rate (+ tolerance), not with the production baseline."
+  ddos_protection: "Behavioural DDoS protection learns baselines from traffic: declare load-test sources and windows to the security operations team beforehand, decide per test whether mitigation stays active (tests the appliance) or the sources are allow-listed (tests the platform), and exclude test windows from baseline learning."
