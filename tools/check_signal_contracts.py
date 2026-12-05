@@ -175,6 +175,7 @@ def main():
                     if lack and c.get('labels') and len(set(r['metric'])) > 0:
                         # aggregated queries keep only their grouping labels: check those that survive
                         grouped = set(re.findall(r'by \(([^)]*)\)', c['must_answer'])[0].replace(' ', '').split(',')) if 'by (' in c['must_answer'] else set()
+                        grouped.discard('le')  # consumed by histogram_quantile
                         if grouped - set(r['metric']):
                             verdict, why = 'OBSERVABILITY_DEFECT', f'labels missing {sorted(grouped - set(r["metric"]))}'
             print(f"{c['id']:<11} {verdict:<22} {len(res)} series {why}")

@@ -395,8 +395,8 @@ dashboards:
     purpose: "Physical layers stop at a limit instead of degrading smoothly. Demand on each layer against its supplier-guaranteed envelope, and the pairs of signals that show a cliff: load keeps rising, throughput stops, latency jumps."
     variables: [env, site]
     panels:
-      - {title: Demand / guaranteed envelope by layer, type: bargauge, unit: percentunit, w: 12, h: 10, thresholds: [0.7, 0.9], demo: true, signals: [MT-CAP-12],
-         targets: [{expr: 'max by (oaef_layer, oaef_limit) (oaef_hard_limit_utilization{$sel})', legend: '{{oaef_layer}} / {{oaef_limit}}', instant: true}]}
+      - {title: Peak demand / guaranteed envelope by layer (over the time range), type: bargauge, unit: percentunit, w: 12, h: 10, thresholds: [0.7, 0.9], demo: true, signals: [MT-CAP-12],
+         targets: [{expr: 'max by (oaef_layer, oaef_limit) (max_over_time(oaef_hard_limit_utilization{$sel}[$__range]))', legend: '{{oaef_layer}} / {{oaef_limit}}', instant: true}]}
       - {title: Demand / envelope over time, type: timeseries, unit: percentunit, w: 12, h: 10, thresholds: [0.7, 0.9], demo: true, signals: [MT-CAP-12],
          targets: [{expr: 'max by (oaef_layer) (oaef_hard_limit_utilization{$sel})', legend: '{{oaef_layer}}'}]}
       - {title: "Storage cliff: total IOPS vs worst p99 latency", type: timeseries, unit: short, w: 8, demo: true, signals: [MT-SAN-01, MT-SAN-03],
@@ -407,8 +407,8 @@ dashboards:
                    {expr: 'sum(rate(redis_evicted_keys_total{$sel}[$__rate_interval]))', legend: 'evictions/s'}]}
       - {title: "Session-table cliff: firewall sessions / maximum", type: timeseries, unit: percentunit, w: 8, thresholds: [0.8, 0.95], demo: true, signals: [MT-EDGE-09],
          targets: [{expr: 'max by (oaef_edge_device) (oaef_edge_firewall_sessions_ratio{$sel})', legend: '{{oaef_edge_device}}'}]}
-      - {title: Layers above 85 % of their envelope, type: table, w: 24, demo: true, signals: [MT-CAP-12],
-         targets: [{expr: 'max by (oaef_layer, oaef_limit) (oaef_hard_limit_utilization{$sel}) > 0.85', instant: true}]}
+      - {title: Layers that went above 85 % of their envelope (over the time range), type: table, w: 24, demo: true, signals: [MT-CAP-12],
+         targets: [{expr: 'max by (oaef_layer, oaef_limit) (max_over_time(oaef_hard_limit_utilization{$sel}[$__range])) > 0.85', instant: true}]}
 
   # =====================================================================================================================
   - id: DSH-17

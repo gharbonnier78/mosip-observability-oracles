@@ -127,7 +127,7 @@
     {
       "id": 2,
       "type": "bargauge",
-      "title": "Demand / guaranteed envelope by layer",
+      "title": "Peak demand / guaranteed envelope by layer (over the time range)",
       "gridPos": {
         "h": 10,
         "w": 12,
@@ -145,7 +145,7 @@
             "type": "prometheus",
             "uid": "${ds_prom}"
           },
-          "expr": "max by (oaef_layer, oaef_limit) (oaef_hard_limit_utilization{deployment_environment_name=~\"$env\", cloud_region=~\"$site\"})",
+          "expr": "max by (oaef_layer, oaef_limit) (max_over_time(oaef_hard_limit_utilization{deployment_environment_name=~\"$env\", cloud_region=~\"$site\"}[$__range]))",
           "legendFormat": "{{oaef_layer}} / {{oaef_limit}}",
           "instant": true,
           "range": false,
@@ -472,7 +472,7 @@
     {
       "id": 7,
       "type": "table",
-      "title": "Layers above 85 % of their envelope",
+      "title": "Layers that went above 85 % of their envelope (over the time range)",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -490,7 +490,7 @@
             "type": "prometheus",
             "uid": "${ds_prom}"
           },
-          "expr": "max by (oaef_layer, oaef_limit) (oaef_hard_limit_utilization{deployment_environment_name=~\"$env\", cloud_region=~\"$site\"}) > 0.85",
+          "expr": "max by (oaef_layer, oaef_limit) (max_over_time(oaef_hard_limit_utilization{deployment_environment_name=~\"$env\", cloud_region=~\"$site\"}[$__range])) > 0.85",
           "legendFormat": "__auto",
           "instant": true,
           "range": false,

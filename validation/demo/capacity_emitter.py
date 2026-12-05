@@ -351,18 +351,18 @@ def platform(b, base, name, level, util, hsm_util, auth, state, dt):
     b.gauge('hypervisor', 'oaef.virt.host.cpu.utilization', '', dict(base, **{'oaef.vhost': 'host-01'}), min(0.3 + 0.6 * level, 0.99))
 
     # operating system: pressure stall, page faults, file descriptors (counters are cumulative)
-    for node in ('node-1', 'node-2'):
-        nl = dict(base, instance=node)
+    for node in ('node-1', 'node-2'):   # one resource per node: its instance label comes from service.instance.id
+        nl = dict(base)
         io_wait = 0.02 + 0.25 * max(0.0, state['iops_u'] - 0.6)
         mem_wait = 0.0 + (0.15 if name == 'stress-110' else 0.0)
         cpu_wait = 0.01 + 0.3 * max(0.0, util['ida-auth'] - 0.7)
-        b.counter('node', 'node_pressure_io_waiting', 's', nl, io_wait * dt)
-        b.counter('node', 'node_pressure_memory_waiting', 's', nl, mem_wait * dt)
-        b.counter('node', 'node_pressure_cpu_waiting', 's', nl, cpu_wait * dt)
-        state['pgmaj'] = state.get('pgmaj', 0.0) + (1.0 + (300.0 if name == 'stress-110' else 0.0)) * dt
-        b.gauge('node', 'node_vmstat_pgmajfault', '', nl, state['pgmaj'])
-        b.gauge('node', 'node_filefd_allocated', '', nl, 6000 + 40000 * level)
-        b.gauge('node', 'node_filefd_maximum', '', nl, 524288)
+        b.counter(node, 'node_pressure_io_waiting', 's', nl, io_wait * dt)
+        b.counter(node, 'node_pressure_memory_waiting', 's', nl, mem_wait * dt)
+        b.counter(node, 'node_pressure_cpu_waiting', 's', nl, cpu_wait * dt)
+        state['pgmaj_' + node] = state.get('pgmaj_' + node, 0.0) + (1.0 + (300.0 if name == 'stress-110' else 0.0)) * dt
+        b.gauge(node, 'node_vmstat_pgmajfault', '', nl, state['pgmaj_' + node])
+        b.gauge(node, 'node_filefd_allocated', '', nl, 6000 + 40000 * level)
+        b.gauge(node, 'node_filefd_maximum', '', nl, 524288)
 
     # Kubernetes control plane: allocatable exhausted during the last steps (pending pods)
     pending = 0.0 if level < 0.85 else (3.0 if level < 1.0 else 9.0)
