@@ -150,3 +150,24 @@ Resolved on 2026-10-18: site attribute = `cloud.region` (`dc1`, `dc2`), DR role 
 6. Whether this repository stays public (see WP0-SEC-09).
 7. Event catalogue (WP0-SW-12): owner, and whether MOSIP audit events are emitted as catalogue events by the audit client (one source) or mapped by the collector from the audit stream.
 8. Profiling (WP0-SW-13): tool (OTel Profiles with eBPF profiler, or async-profiler → Pyroscope), and whether a performance verdict class is added once the Profiles signal is stable.
+
+---
+
+## 11. Additions for capacity evidence and test-data segregation (proposed, catalogue v0.1.0)
+
+Source: `observability/catalogue/`. IDs continue the WP0 series; priorities and acceptance to confirm in review.
+
+| ID | Requirement | Pri | Acceptance |
+|---|---|---|---|
+| WP0-SW-14 | **Span metrics before sampling**: collector gateway span-metrics connector, namespace `oaef.red`, histogram in seconds, dimensions `oaef.flow`, `oaef.traffic.class`, `mosip.auth.type`, `mosip.auth.result`. | M | `oaef_red_calls_total` equals gateway request counts within [1 %] during a capacity run with 1 % trace sampling. |
+| WP0-SW-15 | **Traffic classification at the edge**: the API gateway sets `oaef.traffic.class` from the authenticated client identity; class propagated through brokers (WP0-SW-03). | M | Test-partner, monitor and real-partner calls carry the expected class on every span of the journey; SEG-CHK-05 = 0. |
+| WP0-SW-16 | **Identifier range flag**: IDA / ID repository extension sets `oaef.identity.range` (`test`, `real`) where the identifier is visible, without exposing it. | S | SIEM-32 / SIEM-33 fire on seeded negative tests. |
+| WP0-TST-08 | **Load generator instrumentation**: scheduled vs sent, send lag, client latency, target rate, phase events, raw per-request export to the evidence archive; open arrival-rate model. | M | A saturated generator is detected (ALR-42) and the run marked INVALID. |
+| WP0-TST-09 | **Segregation checker**: runs SEG-CHK-01…12, publishes `oaef_segregation_check_violations` and last-run timestamps. | M | A seeded violation per check is detected; a stopped checker raises ALR-31. |
+| WP0-TST-10 | **Capacity-model job**: publishes tier demand and capacity, predictions, calculator ratios, forecasts and the private parameters (objectives, ceilings, commitments, lead times, baselines) as metrics. | S | DSH-01 and DSH-04 populated; alert rules evaluate without literals. |
+| WP0-DQ-05 | **Label whitelist extension**: `oaef_traffic_class`, `oaef_flow`, `oaef_tier`, `oaef_resource`, `oaef_queue`, `oaef_volume`, `mosip_auth_type`, `mosip_auth_result`, `mosip_partner_category`; partner id only on edge metrics within a cardinality budget. | M | CI lint accepts these and rejects other custom labels. |
+| WP0-DQ-06 | **Sampling by test kind** (extends WP0-DQ-04): functional 100 %; capacity and soak: errors + slow + [1–10] %; synthetic monitors 100 %. | M | Tracing backend stays within its ingest budget during a capacity run; no functional trace missing. |
+| WP0-SEC-10 | **Test-data segregation controls** SEG-01…16 (reserved identifier ranges, dedicated test centres / partners, notification sinks, no credential or card for test identities, register, purge certificate). | M | SEG-CHK-01…12 green on every platform holding test data. |
+| WP0-SEC-11 | **SIEM test windows**: test windows declared to the SOC; test events tagged, never suppressed (siem-events.yaml `soc_handling`). | M | RPT-08 produced after every load, failover or security test window. |
+| WP0-OPS-06 | **Provisioned capacity dashboards and rules**: DSH-01…16 and `alerts/oaef-rules.yaml` loaded from Git on every platform with metrics. | S | Dashboards present; `tools/check_catalogue.py` PASS in CI. |
+| WP0-OPS-07 | **Synthetic monitors** SYN-01…11 on preprod and prod with dedicated test identities and partners. | S | DSH-15 populated; monitors classified `synthetic_monitor` end to end. |

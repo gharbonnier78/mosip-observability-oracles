@@ -20,7 +20,11 @@ mosip-observability-oracles/
 ├── observability/
 │   ├── attribute-model.md                 # env / site / test attributes on OTel semantic conventions (+ oaef.* where none exists)
 │   ├── env-site-injection.yaml            # env manager -> namespace annotations, OTel Operator, collector site stamp
-│   └── backends-env-site.yaml             # Loki index labels, Mimir resource-attribute promotion, Tempo columns, Grafana variables
+│   ├── backends-env-site.yaml             # Loki index labels, Mimir resource-attribute promotion, Tempo columns, Grafana variables
+│   ├── catalogue/                         # capacity, service-level and segregation catalogue: signals, probes, SIEM events, monitors,
+│   │                                      #   segregation controls and checks, dashboards spec, alert rules, reports (see its README)
+│   └── dashboards/                        # Grafana dashboards generated from catalogue/dashboards.yaml (tools/gen_dashboards.py)
+├── tools/                                 # gen_dashboards.py, check_catalogue.py (lint: ids, references, PromQL, publication check)
 └── (to add) schemas/*.schema.json         # JSON Schemas validating persona / oracle / prerequisites files in CI
 ```
 

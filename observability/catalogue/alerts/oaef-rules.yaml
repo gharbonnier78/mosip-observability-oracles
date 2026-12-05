@@ -1,0 +1,196 @@
+# OAEF Prometheus / Mimir rule groups: recording rules (service-level indicators on REAL traffic, burn rates) and alerts
+# (service levels, capacity, segregation, evidence validity). Load into the Mimir / Prometheus ruler.
+#
+# - Objectives and thresholds come from the deployment's PRIVATE parameters, published as metrics (MT-CAP-10, MT-CAP-11):
+#   oaef_slo_objective_ratio{oaef_flow}, oaef_resource_ceiling_ratio{oaef_resource}, oaef_storage_latency_commitment_seconds{oaef_volume},
+#   oaef_procurement_lead_time_days, oaef_unit_cost_cpu_seconds_baseline{oaef_tier}. Literal numbers below are EXAMPLES.
+# - The latency objective is a histogram bucket bound: the le matcher (example 1 s) must equal a bucket of oaef.red.duration;
+#   generate one rule set per objective value if flows have different objectives. The regex tolerates "1" and "1.0".
+# - Burn-rate alerting follows the multi-window, multi-burn-rate pattern of the Google SRE Workbook, ch. 5 "Alerting on SLOs"
+#   (page: 14.4x over 1 h and 5 min; 6x over 6 h and 30 min; for a 30-day objective period).
+# - Every alert carries oaef_id (ALR-nn) and the signal ids it uses.
+groups:
+  # ------------------------------------------------------------------------------------------------ recording: SLIs on real traffic
+  - name: oaef-sli-real-traffic
+    interval: 1m
+    rules:
+      - record: oaef:sli_requests:rate5m
+        expr: sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real"}[5m]))
+      - record: oaef:sli_bad:rate5m
+        expr: |
+          sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real"}[5m]))
+          - sum by (oaef_flow) (rate(oaef_red_duration_seconds_bucket{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real", le=~"1(\\.0)?"}[5m]))
+          + sum by (oaef_flow) (rate(oaef_red_calls_total{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real", status_code="STATUS_CODE_ERROR"}[5m]))
+      - record: oaef:sli_error_ratio:rate5m
+        expr: oaef:sli_bad:rate5m / oaef:sli_requests:rate5m
+      - record: oaef:sli_error_ratio:rate30m
+        expr: |
+          (sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real"}[30m]))
+           - sum by (oaef_flow) (rate(oaef_red_duration_seconds_bucket{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real", le=~"1(\\.0)?"}[30m]))
+           + sum by (oaef_flow) (rate(oaef_red_calls_total{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real", status_code="STATUS_CODE_ERROR"}[30m])))
+          / sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real"}[30m]))
+      - record: oaef:sli_error_ratio:rate1h
+        expr: |
+          (sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real"}[1h]))
+           - sum by (oaef_flow) (rate(oaef_red_duration_seconds_bucket{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real", le=~"1(\\.0)?"}[1h]))
+           + sum by (oaef_flow) (rate(oaef_red_calls_total{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real", status_code="STATUS_CODE_ERROR"}[1h])))
+          / sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real"}[1h]))
+      - record: oaef:sli_error_ratio:rate6h
+        expr: |
+          (sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real"}[6h]))
+           - sum by (oaef_flow) (rate(oaef_red_duration_seconds_bucket{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real", le=~"1(\\.0)?"}[6h]))
+           + sum by (oaef_flow) (rate(oaef_red_calls_total{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real", status_code="STATUS_CODE_ERROR"}[6h])))
+          / sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{span_kind="SPAN_KIND_SERVER", oaef_traffic_class="real"}[6h]))
+      - record: oaef:error_budget:ratio
+        expr: 1 - max by (oaef_flow) (oaef_slo_objective_ratio)
+
+  # ------------------------------------------------------------------------------------------------ recording: capacity
+  - name: oaef-capacity-recording
+    interval: 1m
+    rules:
+      # Example mapping of one tier; add one rule per tier (deployment regex -> oaef_tier) in the private overlay.
+      - record: oaef_resource_utilization
+        expr: |
+          label_replace(label_replace(
+            sum(rate(container_cpu_usage_seconds_total{container=~"ida-auth.*"}[5m])) / sum(kube_pod_container_resource_limits{resource="cpu", container=~"ida-auth.*"}),
+          "oaef_tier", "ida-auth", "", ""), "oaef_resource", "cpu", "", "")
+      - record: oaef_unit_cost_cpu_seconds
+        expr: |
+          label_replace(
+            sum(rate(container_cpu_usage_seconds_total{container=~"ida-auth.*"}[5m]))
+            / sum(rate(oaef_red_calls_total{job=~".*ida-auth", span_kind="SPAN_KIND_SERVER"}[5m])),
+          "oaef_tier", "ida-auth", "", "")
+
+  # ------------------------------------------------------------------------------------------------ alerts: service levels
+  - name: oaef-slo-alerts
+    rules:
+      - alert: OaefSloFastBurn
+        expr: |
+          (oaef:sli_error_ratio:rate1h > on (oaef_flow) (14.4 * oaef:error_budget:ratio))
+          and (oaef:sli_error_ratio:rate5m > on (oaef_flow) (14.4 * oaef:error_budget:ratio))
+        labels: {severity: page, oaef_id: ALR-01, oaef_signals: "MT-APP-01 MT-APP-02 MT-CAP-10"}
+        annotations: {summary: "Flow {{ $labels.oaef_flow }} burns its error budget 14.4x too fast (real traffic)"}
+      - alert: OaefSloSlowBurn
+        expr: |
+          (oaef:sli_error_ratio:rate6h > on (oaef_flow) (6 * oaef:error_budget:ratio))
+          and (oaef:sli_error_ratio:rate30m > on (oaef_flow) (6 * oaef:error_budget:ratio))
+        labels: {severity: page, oaef_id: ALR-02, oaef_signals: "MT-APP-01 MT-APP-02 MT-CAP-10"}
+        annotations: {summary: "Flow {{ $labels.oaef_flow }} burns its error budget 6x too fast over 6 h (real traffic)"}
+
+  # ------------------------------------------------------------------------------------------------ alerts: capacity
+  - name: oaef-capacity-alerts
+    rules:
+      - alert: OaefUtilisationAboveCeiling
+        expr: max by (oaef_tier, oaef_resource) (oaef_resource_utilization) > on (oaef_resource) group_left() max by (oaef_resource) (oaef_resource_ceiling_ratio)
+        for: 15m
+        labels: {severity: ticket, oaef_id: ALR-10, oaef_signals: "MT-CAP-01 MT-CAP-11"}
+        annotations: {summary: "{{ $labels.oaef_tier }} {{ $labels.oaef_resource }} above its utilisation ceiling for 15 min"}
+      - alert: OaefForecastShortfallWithinLeadTime
+        expr: min by (oaef_tier) (oaef_capacity_forecast_days_to_shortfall) < on () group_left() max(oaef_procurement_lead_time_days)
+        labels: {severity: ticket, oaef_id: ALR-11, oaef_signals: "MT-CAP-06 MT-CAP-11"}
+        annotations: {summary: "Forecast shortfall on {{ $labels.oaef_tier }} sooner than the procurement lead time"}
+      - alert: OaefUnitCostDrift
+        expr: max by (oaef_tier) (oaef_unit_cost_cpu_seconds) > on (oaef_tier) group_left() (1.1 * max by (oaef_tier) (oaef_unit_cost_cpu_seconds_baseline))
+        for: 30m
+        labels: {severity: ticket, oaef_id: ALR-12, oaef_signals: "MT-CAP-02 MT-CAP-11"}
+        annotations: {summary: "CPU per request on {{ $labels.oaef_tier }} is more than 10 % above its baseline (example threshold)"}
+      - alert: OaefOldestMessageTooOld
+        expr: max by (oaef_queue) (oaef_broker_oldest_message_age_seconds) > 600
+        for: 10m
+        labels: {severity: ticket, oaef_id: ALR-13, oaef_signals: "MT-MQ-02"}
+        annotations: {summary: "Queue {{ $labels.oaef_queue }} holds a message older than 10 min (example threshold): unscheduled backlog"}
+      - alert: OaefBacklogDrainTooSlow
+        expr: sum(mosip_regproc_backlog) / clamp_min(sum(rate(mosip_rid_to_nin_duration_seconds_count[30m])), 0.001) > 72000
+        for: 30m
+        labels: {severity: ticket, oaef_id: ALR-14, oaef_signals: "MT-BUS-01 MT-BUS-02"}
+        annotations: {summary: "At the current issuance rate the enrolment backlog needs more than 20 h to drain (example threshold)"}
+      - alert: OaefReplicationLagHigh
+        expr: max(oaef_db_replication_lag_seconds) > 300
+        for: 5m
+        labels: {severity: page, oaef_id: ALR-15, oaef_signals: "MT-DB-05"}
+        annotations: {summary: "Database replication lag above 5 min (example: a third of a 15-min RPO)"}
+      - alert: OaefStorageLatencyAboveCommitment
+        expr: max by (oaef_volume) (oaef_storage_latency_p99_seconds) > on (oaef_volume) group_left() max by (oaef_volume) (oaef_storage_latency_commitment_seconds)
+        for: 10m
+        labels: {severity: ticket, oaef_id: ALR-16, oaef_signals: "MT-SAN-03 MT-CAP-11"}
+        annotations: {summary: "Volume {{ $labels.oaef_volume }} p99 latency above the storage vendor's commitment"}
+      - alert: OaefStorageLatencyDrift
+        expr: max by (oaef_volume) (oaef_storage_latency_p99_seconds) > 1.5 * max by (oaef_volume) (avg_over_time(oaef_storage_latency_p99_seconds[7d] offset 1d))
+        for: 30m
+        labels: {severity: ticket, oaef_id: ALR-17, oaef_signals: "MT-SAN-03"}
+        annotations: {summary: "Volume {{ $labels.oaef_volume }} p99 latency 50 % above its 7-day baseline (drift, not only peaks)"}
+      - alert: OaefHsmSaturation
+        expr: max(oaef_hsm_utilization) > 0.7
+        for: 10m
+        labels: {severity: ticket, oaef_id: ALR-18, oaef_signals: "MT-SEC-02"}
+        annotations: {summary: "HSM above 70 % of its rated operations (example ceiling)"}
+      - alert: OaefAbisQueueGrowing
+        expr: (deriv(max(mosip_abis_queue_depth)[15m:1m]) > 0) and (max(mosip_abis_queue_depth) > 1000)
+        for: 15m
+        labels: {severity: ticket, oaef_id: ALR-19, oaef_signals: "MT-BIO-03"}
+        annotations: {summary: "ABIS queue keeps growing (example threshold 1000 pending)"}
+      - alert: OaefMigrationBehindPlan
+        expr: sum(mosip_migration_records_total{outcome="ok"}) < 0.95 * max(mosip_migration_planned_records)
+        for: 2h
+        labels: {severity: ticket, oaef_id: ALR-20, oaef_signals: "MT-APP-10 MT-BUS-05"}
+        annotations: {summary: "Migration more than 5 % behind its planned curve"}
+      - alert: OaefIdentifierPoolLow
+        expr: min(mosip_uin_pool_unused) < 100000
+        for: 10m
+        labels: {severity: page, oaef_id: ALR-21, oaef_signals: "MT-APP-07"}
+        annotations: {summary: "Unused identifier pool below 100 000 (example threshold)"}
+      - alert: OaefCertificateExpirySoon
+        expr: min by (instance) (probe_ssl_earliest_cert_expiry) - time() < 30 * 86400
+        labels: {severity: ticket, oaef_id: ALR-22, oaef_signals: "MT-SEC-05"}
+        annotations: {summary: "Certificate of {{ $labels.instance }} expires within 30 days"}
+      - alert: OaefReplicasBelowIntent
+        expr: kube_deployment_status_replicas_available / kube_deployment_spec_replicas < 1
+        for: 10m
+        labels: {severity: ticket, oaef_id: ALR-23, oaef_signals: "MT-CMP-06"}
+        annotations: {summary: "{{ $labels.deployment }} runs below its intended replica count (redundancy below intent)"}
+
+  # ------------------------------------------------------------------------------------------------ alerts: segregation
+  - name: oaef-segregation-alerts
+    rules:
+      - alert: OaefSegregationViolation
+        expr: max by (oaef_check_id) (oaef_segregation_check_violations) > 0
+        labels: {severity: page, oaef_id: ALR-30, oaef_signals: "MT-SEG-02"}
+        annotations: {summary: "Segregation check {{ $labels.oaef_check_id }} found violations"}
+      - alert: OaefSegregationCheckStale
+        expr: time() - max by (oaef_check_id) (oaef_segregation_check_last_run_timestamp_seconds) > 2 * 86400
+        labels: {severity: ticket, oaef_id: ALR-31, oaef_signals: "MT-SEG-03"}
+        annotations: {summary: "Segregation check {{ $labels.oaef_check_id }} has not run for 2 days (counts as failed)"}
+      - alert: OaefTestMessageToRealDestination
+        expr: sum(rate(mosip_notification_sent_total{oaef_traffic_class!="real", oaef_destination_class="real"}[5m])) > 0
+        labels: {severity: page, oaef_id: ALR-32, oaef_signals: "MT-APP-05"}
+        annotations: {summary: "Test-class notifications are being sent to real destinations"}
+      - alert: OaefTestTrafficOutsideWindow
+        expr: (sum(rate(oaef_red_calls_total{oaef_traffic_class="test", span_kind="SPAN_KIND_SERVER"}[5m])) > 0) unless on () (max(oaef_test_window_open) == 1)
+        for: 5m
+        labels: {severity: ticket, oaef_id: ALR-33, oaef_signals: "MT-SEG-01 MT-SEG-06"}
+        annotations: {summary: "Test-class traffic while no test window is open"}
+
+  # ------------------------------------------------------------------------------------------------ alerts: evidence validity
+  - name: oaef-evidence-validity
+    rules:
+      - alert: OaefPipelineDroppingData
+        expr: |
+          sum(rate({__name__=~"otelcol_exporter_send_failed_(spans|log_records|metric_points)(_total)?"}[5m])) > 0
+          or sum(rate({__name__=~"otelcol_receiver_refused_(spans|log_records|metric_points)(_total)?"}[5m])) > 0
+        labels: {severity: ticket, oaef_id: ALR-40, oaef_signals: "MT-OBS-01 MT-OBS-02"}
+        annotations: {summary: "Telemetry pipeline refusing or failing exports: runs in this window are INCONCLUSIVE (WP0-OPS-01)"}
+      - alert: OaefCanaryStale
+        expr: max(oaef_canary_age_seconds) > 120
+        labels: {severity: ticket, oaef_id: ALR-41, oaef_signals: "MT-OBS-03"}
+        annotations: {summary: "Canary signal older than 2 min in a backend"}
+      - alert: OaefLoadGeneratorSaturated
+        expr: |
+          histogram_quantile(0.99, sum by (le) (rate(oaef_loadgen_send_lag_seconds_bucket[1m]))) > 0.1
+          or max(oaef_loadgen_cpu_utilization) > 0.8
+        labels: {severity: ticket, oaef_id: ALR-42, oaef_signals: "MT-GEN-03 MT-GEN-06"}
+        annotations: {summary: "Load generator saturated: the current run is INVALID"}
+      - alert: OaefSyntheticMonitorFailing
+        expr: min by (oaef_monitor_id) (oaef_synthetic_probe_success) == 0
+        for: 5m
+        labels: {severity: page, oaef_id: ALR-43, oaef_signals: "MT-SEG-07"}
+        annotations: {summary: "Synthetic monitor {{ $labels.oaef_monitor_id }} failing for 5 min"}

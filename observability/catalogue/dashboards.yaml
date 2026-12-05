@@ -1,0 +1,348 @@
+# OAEF dashboard catalogue — source of the Grafana dashboards generated into observability/dashboards/ by
+# tools/gen_dashboards.py (never edit the JSON by hand: edit this file, regenerate, commit both).
+#
+# Every dashboard has the variables: ds_prom (metrics data source), ds_logs (log data source, for annotations),
+# env (deployment_environment_name), site (cloud_region); some add class (oaef_traffic_class), flow (oaef_flow) and
+# objective (latency objective in seconds, used as a histogram bucket bound).
+# 'demo: true' = the panel shows data in the Codespaces demo (validation/demo/capacity_emitter.py feeds it).
+# Thresholds are EXAMPLES: the deployment sets its own from its private parameters.
+apiVersion: oaef/v1
+kind: DashboardCatalogue
+metadata: {id: oaef-dashboards, version: 0.1.0, status: draft for review}
+
+defaults:
+  sel: 'deployment_environment_name=~"$env", cloud_region=~"$site"'
+
+dashboards:
+  # =====================================================================================================================
+  - id: DSH-01
+    title: Capacity overview
+    audience: programme, architects, test authority
+    target: grafana
+    purpose: "Is there enough capacity now and at the next milestone, and how sure are we? Utilisation against ceilings, demand against model capacity, forecast against procurement lead time, model error."
+    variables: [env, site]
+    panels:
+      - {title: Highest tier utilisation, type: stat, unit: percentunit, w: 6, thresholds: [0.7, 0.85], demo: true, signals: [MT-CAP-01],
+         targets: [{expr: 'max(oaef_resource_utilization{$sel})'}]}
+      - {title: Days to forecast shortfall (min), type: stat, unit: d, w: 6, thresholds_desc: [90, 30], demo: true, signals: [MT-CAP-06],
+         targets: [{expr: 'min(oaef_capacity_forecast_days_to_shortfall{$sel})'}]}
+      - {title: Current data tier (identities N), type: stat, unit: short, w: 6, demo: true, signals: [MT-BUS-06],
+         targets: [{expr: 'max(oaef_data_tier_identities{$sel})'}]}
+      - {title: Current data tier (traffic days D), type: stat, unit: d, w: 6, demo: true, signals: [MT-BUS-06],
+         targets: [{expr: 'max(oaef_data_tier_traffic_days{$sel})'}]}
+      - {title: Utilisation by tier and resource, type: bargauge, unit: percentunit, w: 12, h: 10, thresholds: [0.7, 0.85], demo: true, signals: [MT-CAP-01],
+         targets: [{expr: 'max by (oaef_tier, oaef_resource) (oaef_resource_utilization{$sel})', legend: '{{oaef_tier}} / {{oaef_resource}}', instant: true}]}
+      - {title: Demand vs model capacity by tier, type: timeseries, unit: reqps, w: 12, h: 10, demo: true, signals: [MT-CAP-03, MT-CAP-09],
+         targets: [{expr: 'sum by (oaef_tier) (oaef_tier_demand_rps{$sel})', legend: 'demand {{oaef_tier}}'},
+                   {expr: 'sum by (oaef_tier) (oaef_capacity_model_capacity_rps{$sel})', legend: 'capacity {{oaef_tier}}'}]}
+      - {title: Model error on p99 by flow (measured / predicted - 1), type: timeseries, unit: percentunit, w: 12, demo: true, signals: [MT-APP-02, MT-CAP-04],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le, oaef_flow) (rate(oaef_red_duration_seconds_bucket{$sel, span_kind="SPAN_KIND_SERVER"}[$__rate_interval]))) / on (oaef_flow) group_left() max by (oaef_flow) (oaef_capacity_model_predicted_p99_seconds{$sel}) - 1', legend: '{{oaef_flow}}'}]}
+      - {title: Measured / product-calculator ratio by component, type: table, w: 12, demo: true, signals: [MT-CAP-05],
+         targets: [{expr: 'max by (oaef_component) (oaef_capacity_calculator_ratio{$sel})', instant: true}]}
+
+  # =====================================================================================================================
+  - id: DSH-02
+    title: Service levels (real traffic only)
+    audience: programme, operations, customer reporting
+    target: grafana
+    purpose: "Service-level indicators computed on traffic class = real only: test and synthetic-monitor traffic never count."
+    variables: [env, site, flow, objective]
+    panels:
+      - {title: Requests within the latency objective (last 1 h), type: stat, unit: percentunit, w: 8, thresholds_desc: [0.995, 0.99], demo: true, signals: [MT-APP-02, SEG-09],
+         targets: [{expr: 'sum(rate(oaef_red_duration_seconds_bucket{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow", le=~"$objective(\\.0)?"}[1h])) / sum(rate(oaef_red_duration_seconds_count{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow"}[1h]))'}]}
+      - {title: Error ratio (last 1 h), type: stat, unit: percentunit, w: 8, thresholds: [0.001, 0.005], demo: true, signals: [MT-APP-01],
+         targets: [{expr: 'sum(rate(oaef_red_calls_total{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow", status_code="STATUS_CODE_ERROR"}[1h])) / sum(rate(oaef_red_calls_total{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow"}[1h]))'}]}
+      - {title: Real requests per second, type: stat, unit: reqps, w: 8, demo: true, signals: [MT-APP-01],
+         targets: [{expr: 'sum(rate(oaef_red_calls_total{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow"}[$__rate_interval]))'}]}
+      - {title: p99 latency by flow (real), type: timeseries, unit: s, w: 12, demo: true, signals: [MT-APP-02],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le, oaef_flow) (rate(oaef_red_duration_seconds_bucket{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow"}[$__rate_interval])))', legend: '{{oaef_flow}}'}]}
+      - {title: Error-budget burn rate, 1 h window (1 = on budget), type: timeseries, unit: short, w: 12, thresholds: [6, 14.4], demo: true, signals: [MT-CAP-07],
+         targets: [{expr: '(sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow"}[1h])) - sum by (oaef_flow) (rate(oaef_red_duration_seconds_bucket{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow", le=~"$objective(\\.0)?"}[1h]))) / sum by (oaef_flow) (rate(oaef_red_duration_seconds_count{$sel, oaef_traffic_class="real", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow"}[1h])) / on (oaef_flow) group_left() (1 - max by (oaef_flow) (oaef_slo_objective_ratio{$sel}))', legend: '{{oaef_flow}}'}]}
+      - {title: Requests per second by flow and class, type: timeseries, unit: reqps, w: 24, demo: true, signals: [MT-SEG-01],
+         targets: [{expr: 'sum by (oaef_flow, oaef_traffic_class) (rate(oaef_red_calls_total{$sel, span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow"}[$__rate_interval]))', legend: '{{oaef_flow}} ({{oaef_traffic_class}})'}]}
+
+  # =====================================================================================================================
+  - id: DSH-03
+    title: Load-test run cockpit
+    audience: performance engineers, test authority (live during a run)
+    target: grafana
+    purpose: "Live view of a capacity run: is the generator doing what was planned, how does the system respond, which resource saturates first, and is the run still valid. Annotations mark the load phases."
+    variables: [env, site, flow]
+    annotations: load_phases
+    panels:
+      - {title: Generator send lag p99 (run invalid above 0.1 s), type: stat, unit: s, w: 6, thresholds: [0.05, 0.1], demo: true, signals: [MT-GEN-03],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le) (rate(oaef_loadgen_send_lag_seconds_bucket{$sel}[$__rate_interval])))'}]}
+      - {title: Generator CPU (max), type: stat, unit: percentunit, w: 6, thresholds: [0.7, 0.8], demo: true, signals: [MT-GEN-06],
+         targets: [{expr: 'max(oaef_loadgen_cpu_utilization{$sel})'}]}
+      - {title: Sent / scheduled, type: stat, unit: percentunit, w: 6, thresholds_desc: [0.99, 0.95], demo: true, signals: [MT-GEN-01, MT-GEN-02],
+         targets: [{expr: 'sum(rate(oaef_loadgen_requests_sent_total{$sel}[$__rate_interval])) / sum(rate(oaef_loadgen_requests_scheduled_total{$sel}[$__rate_interval]))'}]}
+      - {title: Test-class error ratio, type: stat, unit: percentunit, w: 6, thresholds: [0.01, 0.05], demo: true, signals: [MT-APP-01],
+         targets: [{expr: 'sum(rate(oaef_red_calls_total{$sel, oaef_traffic_class="test", span_kind="SPAN_KIND_SERVER", status_code="STATUS_CODE_ERROR"}[$__rate_interval])) / sum(rate(oaef_red_calls_total{$sel, oaef_traffic_class="test", span_kind="SPAN_KIND_SERVER"}[$__rate_interval]))'}]}
+      - {title: Target vs sent rate by flow, type: timeseries, unit: reqps, w: 12, demo: true, signals: [MT-GEN-02, MT-GEN-05],
+         targets: [{expr: 'sum by (oaef_flow) (oaef_loadgen_target_rps{$sel, oaef_flow=~"$flow"})', legend: 'target {{oaef_flow}}'},
+                   {expr: 'sum by (oaef_flow) (rate(oaef_loadgen_requests_sent_total{$sel, oaef_flow=~"$flow"}[$__rate_interval]))', legend: 'sent {{oaef_flow}}'}]}
+      - {title: Client p99 vs server p99 by flow, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-GEN-04, MT-APP-02],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le, oaef_flow) (rate(oaef_loadgen_client_duration_seconds_bucket{$sel, oaef_flow=~"$flow"}[$__rate_interval])))', legend: 'client {{oaef_flow}}'},
+                   {expr: 'histogram_quantile(0.99, sum by (le, oaef_flow) (rate(oaef_red_duration_seconds_bucket{$sel, oaef_traffic_class="test", span_kind="SPAN_KIND_SERVER", oaef_flow=~"$flow"}[$__rate_interval])))', legend: 'server {{oaef_flow}}'}]}
+      - {title: "Utilisation by tier (first to saturate?)", type: timeseries, unit: percentunit, w: 12, thresholds: [0.7, 0.85], demo: true, signals: [MT-CAP-01],
+         targets: [{expr: 'max by (oaef_tier) (oaef_resource_utilization{$sel})', legend: '{{oaef_tier}}'}]}
+      - {title: Oldest message age by queue, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-MQ-02],
+         targets: [{expr: 'max by (oaef_queue) (oaef_broker_oldest_message_age_seconds{$sel})', legend: '{{oaef_queue}}'}]}
+      - {title: Storage p99 latency by volume, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-SAN-03],
+         targets: [{expr: 'max by (oaef_volume) (oaef_storage_latency_p99_seconds{$sel})', legend: '{{oaef_volume}}'}]}
+      - {title: HSM utilisation, type: timeseries, unit: percentunit, w: 12, thresholds: [0.7, 0.85], demo: true, signals: [MT-SEC-02],
+         targets: [{expr: 'max(oaef_hsm_utilization{$sel})', legend: 'HSM'}]}
+
+  # =====================================================================================================================
+  - id: DSH-04
+    title: Capacity model and unit costs
+    audience: capacity model owner, architects
+    target: grafana
+    purpose: "Inputs of the capacity model: unit cost per tier, prediction vs measurement, calculator ratio, fan-out between services."
+    variables: [env, site]
+    panels:
+      - {title: CPU seconds per request by tier, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-CAP-02],
+         targets: [{expr: 'max by (oaef_tier) (oaef_unit_cost_cpu_seconds{$sel})', legend: '{{oaef_tier}}'}]}
+      - {title: Predicted vs measured p99 by flow, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-CAP-04, MT-APP-02],
+         targets: [{expr: 'max by (oaef_flow) (oaef_capacity_model_predicted_p99_seconds{$sel})', legend: 'predicted {{oaef_flow}}'},
+                   {expr: 'histogram_quantile(0.99, sum by (le, oaef_flow) (rate(oaef_red_duration_seconds_bucket{$sel, span_kind="SPAN_KIND_SERVER"}[$__rate_interval])))', legend: 'measured {{oaef_flow}}'}]}
+      - {title: Calls between services (fan-out, from traces), type: table, w: 12, demo: false, signals: [MT-CAP-08],
+         targets: [{expr: 'sum by (client, server) (rate(traces_service_graph_request_total[$__rate_interval]))', instant: true}]}
+      - {title: Measured / calculator ratio by component, type: bargauge, unit: short, w: 12, thresholds: [1.2, 1.5], demo: true, signals: [MT-CAP-05],
+         targets: [{expr: 'max by (oaef_component) (oaef_capacity_calculator_ratio{$sel})', legend: '{{oaef_component}}', instant: true}]}
+
+  # =====================================================================================================================
+  - id: DSH-05
+    title: Edge, appliances and partners
+    audience: network and security operations, architects
+    target: grafana
+    purpose: "The entry appliances are in every test path: TLS handshakes, connections, WAF decisions, quota rejections, gateway latency, per-partner volume."
+    variables: [env, site]
+    panels:
+      - {title: New TLS handshakes per second, type: timeseries, unit: short, w: 12, demo: false, signals: [MT-EDGE-01],
+         targets: [{expr: 'sum by (oaef_edge_device, outcome) (rate(oaef_edge_tls_handshakes_total{$sel}[$__rate_interval]))', legend: '{{oaef_edge_device}} {{outcome}}'}]}
+      - {title: Connection-table usage, type: timeseries, unit: percentunit, w: 12, thresholds: [0.7, 0.85], demo: false, signals: [MT-EDGE-03, MT-EDGE-09],
+         targets: [{expr: 'max by (oaef_edge_device) (oaef_edge_connection_table_ratio{$sel})', legend: '{{oaef_edge_device}}'}]}
+      - {title: WAF decisions, type: timeseries, unit: reqps, w: 12, demo: false, signals: [MT-EDGE-04],
+         targets: [{expr: 'sum by (action) (rate(oaef_edge_waf_requests_total{$sel}[$__rate_interval]))', legend: '{{action}}'}]}
+      - {title: Quota rejections (HTTP 429) by partner category, type: timeseries, unit: reqps, w: 12, demo: true, signals: [MT-EDGE-06],
+         targets: [{expr: 'sum by (mosip_partner_category) (rate(oaef_edge_ratelimit_rejected_total{$sel}[$__rate_interval]))', legend: '{{mosip_partner_category}}'}]}
+      - {title: Gateway p99 by route, type: timeseries, unit: s, w: 12, demo: false, signals: [MT-EDGE-05],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket{$sel}[$__rate_interval])))', legend: '{{http_route}}'}]}
+      - {title: Top 10 partners by volume, type: table, w: 12, demo: false, signals: [MT-EDGE-07],
+         targets: [{expr: 'topk(10, sum by (mosip_partner_id, oaef_traffic_class) (rate(oaef_edge_partner_requests_total{$sel}[$__rate_interval])))', instant: true}]}
+
+  # =====================================================================================================================
+  - id: DSH-06
+    title: Compute and JVM
+    audience: platform team, performance engineers
+    target: grafana
+    purpose: "USE view of pods, nodes and JVMs: CPU against limits, throttling, memory, restarts, garbage collection, connection pools."
+    variables: [env, site]
+    panels:
+      - {title: CPU used / limit by namespace, type: timeseries, unit: percentunit, w: 12, thresholds: [0.7, 0.85], demo: false, signals: [MT-CMP-01, MT-CMP-04],
+         targets: [{expr: 'sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=""}[$__rate_interval])) / sum by (namespace) (kube_pod_container_resource_limits{resource="cpu"})', legend: '{{namespace}}'}]}
+      - {title: CPU throttled periods ratio by namespace, type: timeseries, unit: percentunit, w: 12, demo: false, signals: [MT-CMP-02],
+         targets: [{expr: 'sum by (namespace) (rate(container_cpu_cfs_throttled_periods_total[$__rate_interval])) / sum by (namespace) (rate(container_cpu_cfs_periods_total[$__rate_interval]))', legend: '{{namespace}}'}]}
+      - {title: Memory working set / limit by namespace, type: timeseries, unit: percentunit, w: 12, thresholds: [0.8, 0.9], demo: false, signals: [MT-CMP-03],
+         targets: [{expr: 'sum by (namespace) (container_memory_working_set_bytes{container!=""}) / sum by (namespace) (kube_pod_container_resource_limits{resource="memory"})', legend: '{{namespace}}'}]}
+      - {title: Restarts (last 1 h), type: table, w: 12, demo: false, signals: [MT-CMP-05],
+         targets: [{expr: 'sum by (namespace, container) (increase(kube_pod_container_status_restarts_total[1h])) > 0', instant: true}]}
+      - {title: GC pause p99 by service, type: timeseries, unit: s, w: 12, demo: false, signals: [MT-CMP-09],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le, job) (rate(jvm_gc_duration_seconds_bucket[$__rate_interval])))', legend: '{{job}}'}]}
+      - {title: DB connection pools in use, type: timeseries, unit: short, w: 12, demo: false, signals: [MT-CMP-11],
+         targets: [{expr: 'sum by (job) (db_client_connection_count{db_client_connection_state="used"})', legend: '{{job}}'}]}
+
+  # =====================================================================================================================
+  - id: DSH-07
+    title: Databases
+    audience: database team, performance engineers
+    target: grafana
+    purpose: "Transactions, connections, cache hits (the working-set cliff), locks, replication lag, sizes of identity-driven and traffic-driven tables."
+    variables: [env, site]
+    panels:
+      - {title: Replication lag, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-DB-05],
+         targets: [{expr: 'max by (application_name) (oaef_db_replication_lag_seconds{$sel})', legend: '{{application_name}}'}]}
+      - {title: Buffer cache hit ratio, type: timeseries, unit: percentunit, w: 12, demo: false, signals: [MT-DB-03],
+         targets: [{expr: 'sum(rate(pg_stat_database_blks_hit[$__rate_interval])) / (sum(rate(pg_stat_database_blks_hit[$__rate_interval])) + sum(rate(pg_stat_database_blks_read[$__rate_interval])))', legend: 'hit ratio'}]}
+      - {title: Commits per second, type: timeseries, unit: short, w: 12, demo: false, signals: [MT-DB-01],
+         targets: [{expr: 'sum by (datname) (rate(pg_stat_database_xact_commit[$__rate_interval]))', legend: '{{datname}}'}]}
+      - {title: Table sizes by store kind (identity vs traffic), type: timeseries, unit: bytes, w: 12, demo: true, signals: [MT-DB-09],
+         targets: [{expr: 'sum by (oaef_store_kind) (oaef_db_relation_size_bytes{$sel})', legend: '{{oaef_store_kind}}'}]}
+
+  # =====================================================================================================================
+  - id: DSH-08
+    title: Messaging and pipelines
+    audience: platform team, registration processing owners
+    target: grafana
+    purpose: "Queues and pipelines: lag, oldest message age (unscheduled backlogs), stage throughput, backlog by stage."
+    variables: [env, site]
+    panels:
+      - {title: Oldest message age by queue, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-MQ-02],
+         targets: [{expr: 'max by (oaef_queue) (oaef_broker_oldest_message_age_seconds{$sel})', legend: '{{oaef_queue}}'}]}
+      - {title: JMS queue depth, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-MQ-03],
+         targets: [{expr: 'max by (oaef_queue) (oaef_broker_queue_depth{$sel})', legend: '{{oaef_queue}}'}]}
+      - {title: Stage throughput by status, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-APP-06],
+         targets: [{expr: 'sum by (mosip_stage, mosip_stage_status) (rate(mosip_regproc_stage_processed_total{$sel}[$__rate_interval]))', legend: '{{mosip_stage}} {{mosip_stage_status}}'}]}
+      - {title: Backlog by stage, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-BUS-01],
+         targets: [{expr: 'max by (mosip_stage) (mosip_regproc_backlog{$sel})', legend: '{{mosip_stage}}'}]}
+      - {title: Kafka consumer lag (messages), type: timeseries, unit: short, w: 24, demo: false, signals: [MT-MQ-01],
+         targets: [{expr: 'sum by (consumergroup) (kafka_consumergroup_lag)', legend: '{{consumergroup}}'}]}
+
+  # =====================================================================================================================
+  - id: DSH-09
+    title: Storage and network
+    audience: storage team, network team, performance engineers
+    target: grafana
+    purpose: "Storage is most often the final bottleneck: latency percentiles per volume (against commitment and against its own baseline), IOPS, throughput, queue depth; network retransmits and inter-site link."
+    variables: [env, site]
+    panels:
+      - {title: p99 latency by volume, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-SAN-03],
+         targets: [{expr: 'max by (oaef_volume) (oaef_storage_latency_p99_seconds{$sel})', legend: '{{oaef_volume}}'}]}
+      - {title: p99 latency drift vs previous day (same time), type: timeseries, unit: percentunit, w: 12, demo: false, signals: [MT-SAN-03],
+         targets: [{expr: 'max by (oaef_volume) (oaef_storage_latency_p99_seconds{$sel}) / max by (oaef_volume) (oaef_storage_latency_p99_seconds{$sel} offset 1d) - 1', legend: '{{oaef_volume}}'}]}
+      - {title: IOPS by volume and direction, type: timeseries, unit: iops, w: 12, demo: true, signals: [MT-SAN-01],
+         targets: [{expr: 'sum by (oaef_volume, direction) (oaef_storage_volume_iops{$sel})', legend: '{{oaef_volume}} {{direction}}'}]}
+      - {title: TCP retransmits per second, type: timeseries, unit: short, w: 12, demo: false, signals: [MT-NET-02],
+         targets: [{expr: 'sum by (instance) (rate(node_netstat_Tcp_RetransSegs[$__rate_interval]))', legend: '{{instance}}'}]}
+
+  # =====================================================================================================================
+  - id: DSH-10
+    title: HSM and key management
+    audience: security operations, architects
+    target: grafana
+    purpose: "Cryptographic capacity: HSM operations by type and utilisation, key-manager latency, errors."
+    variables: [env, site]
+    panels:
+      - {title: HSM operations per second by type, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-SEC-01],
+         targets: [{expr: 'sum by (oaef_hsm_operation) (rate(oaef_hsm_operations_total{$sel}[$__rate_interval]))', legend: '{{oaef_hsm_operation}}'}]}
+      - {title: HSM utilisation, type: timeseries, unit: percentunit, w: 12, thresholds: [0.7, 0.85], demo: true, signals: [MT-SEC-02],
+         targets: [{expr: 'max by (instance) (oaef_hsm_utilization{$sel})', legend: '{{instance}}'}]}
+      - {title: Key-manager p99 by operation, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-SEC-03],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le, span_name) (rate(oaef_red_duration_seconds_bucket{$sel, job=~".*keymanager"}[$__rate_interval])))', legend: '{{span_name}}'}]}
+      - {title: HSM operation errors per second, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-SEC-01],
+         targets: [{expr: 'sum by (oaef_hsm_operation) (rate(oaef_hsm_operations_total{$sel, outcome="error"}[$__rate_interval]))', legend: '{{oaef_hsm_operation}}'}]}
+
+  # =====================================================================================================================
+  - id: DSH-11
+    title: Biometrics (ABIS, SDK, accuracy at scale)
+    audience: biometric team, architects
+    target: grafana
+    purpose: "Matcher scaling law (search time against gallery size), queues, de-duplication hits, candidate lists, accuracy probes per modality."
+    variables: [env, site]
+    panels:
+      - {title: ABIS p99 by operation, type: timeseries, unit: s, w: 12, demo: true, signals: [MT-BIO-01],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le, mosip_abis_operation) (rate(mosip_abis_search_duration_seconds_bucket{$sel}[$__rate_interval])))', legend: '{{mosip_abis_operation}}'}]}
+      - {title: Gallery size by modality, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-BIO-02],
+         targets: [{expr: 'max by (mosip_modality) (mosip_abis_gallery_records{$sel})', legend: '{{mosip_modality}}'}]}
+      - {title: ABIS queue depth, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-BIO-03],
+         targets: [{expr: 'max(mosip_abis_queue_depth{$sel})', legend: 'pending'}]}
+      - {title: De-duplication hits per hour by traffic class, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-BIO-06],
+         targets: [{expr: 'sum by (oaef_traffic_class) (increase(mosip_dedup_hits_total{$sel}[1h]))', legend: '{{oaef_traffic_class}}'}]}
+      - {title: Accuracy probes (FNIR / FPIR) by modality and checkpoint, type: table, w: 24, demo: true, signals: [MT-BIO-08],
+         targets: [{expr: 'max by (mosip_modality, metric, oaef_checkpoint) (oaef_biometric_error_rate{$sel})', instant: true}]}
+
+  # =====================================================================================================================
+  - id: DSH-12
+    title: Migration progress
+    audience: migration team, programme, test authority
+    target: grafana
+    purpose: "The migration is the biggest write load of the programme: progress against plan, rate, failures, matcher cost as the gallery grows, forecast end."
+    variables: [env, site]
+    panels:
+      - {title: Migrated vs planned (cumulative), type: timeseries, unit: short, w: 12, demo: true, signals: [MT-APP-10, MT-BUS-05],
+         targets: [{expr: 'sum(mosip_migration_records_total{$sel, outcome="ok"})', legend: migrated},
+                   {expr: 'max(mosip_migration_planned_records{$sel})', legend: planned}]}
+      - {title: Migration rate (records per hour), type: timeseries, unit: short, w: 12, demo: true, signals: [MT-APP-10],
+         targets: [{expr: 'sum by (outcome) (increase(mosip_migration_records_total{$sel}[1h]))', legend: '{{outcome}}'}]}
+      - {title: Forecast hours to completion at current rate, type: stat, unit: h, w: 8, demo: true, signals: [MT-BUS-05],
+         targets: [{expr: '(max(mosip_migration_target_records{$sel}) - sum(mosip_migration_records_total{$sel, outcome="ok"})) / clamp_min(sum(rate(mosip_migration_records_total{$sel, outcome="ok"}[1h])), 0.001) / 3600'}]}
+      - {title: ABIS insert p99 vs gallery size, type: timeseries, unit: s, w: 16, demo: true, signals: [MT-BIO-01, MT-BIO-02],
+         targets: [{expr: 'histogram_quantile(0.99, sum by (le) (rate(mosip_abis_search_duration_seconds_bucket{$sel, mosip_abis_operation="insert"}[$__rate_interval])))', legend: 'insert p99'}]}
+
+  # =====================================================================================================================
+  - id: DSH-13
+    title: Business process (enrolment to NIN)
+    audience: operations, programme
+    target: grafana
+    purpose: "Issuance objective and its inputs: registration-to-issuance time, backlog by stage, adjudication queue, identifier pools, notifications."
+    variables: [env, site]
+    panels:
+      - {title: Registration-to-issuance time p90 (real), type: timeseries, unit: s, w: 12, demo: true, signals: [MT-BUS-02],
+         targets: [{expr: 'histogram_quantile(0.90, sum by (le) (rate(mosip_rid_to_nin_duration_seconds_bucket{$sel, oaef_traffic_class="real"}[1h])))', legend: p90}]}
+      - {title: Adjudication queue and oldest case age, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-BUS-03],
+         targets: [{expr: 'max(mosip_adjudication_queue_size{$sel})', legend: open cases},
+                   {expr: 'max(mosip_adjudication_oldest_age_seconds{$sel}) / 3600', legend: oldest (h)}]}
+      - {title: Unused identifier pool, type: stat, unit: short, w: 8, demo: true, signals: [MT-APP-07],
+         targets: [{expr: 'min(mosip_uin_pool_unused{$sel})'}]}
+      - {title: Notifications by channel and outcome, type: timeseries, unit: short, w: 16, demo: true, signals: [MT-APP-05],
+         targets: [{expr: 'sum by (mosip_notification_channel, outcome) (rate(mosip_notification_sent_total{$sel}[$__rate_interval]))', legend: '{{mosip_notification_channel}} {{outcome}}'}]}
+
+  # =====================================================================================================================
+  - id: DSH-14
+    title: Test segregation and data hygiene
+    audience: test authority, data protection officer, security operations
+    target: grafana
+    purpose: "Proof that test data and test traffic stay segregated: traffic share by class, leak-check results and freshness, test identities, purge residue, open test windows, test messages to real destinations."
+    variables: [env, site]
+    panels:
+      - {title: Leak-check violations (expected 0), type: stat, unit: short, w: 6, thresholds: [0.5, 1], demo: true, signals: [MT-SEG-02],
+         targets: [{expr: 'sum(oaef_segregation_check_violations{$sel})'}]}
+      - {title: Stale checks (not run for 2 days), type: stat, unit: short, w: 6, thresholds: [0.5, 1], demo: true, signals: [MT-SEG-03],
+         targets: [{expr: 'count((time() - oaef_segregation_check_last_run_timestamp_seconds{$sel}) > 172800) or vector(0)'}]}
+      - {title: Test messages sent to real destinations, type: stat, unit: short, w: 6, thresholds: [0.5, 1], demo: true, signals: [MT-APP-05],
+         targets: [{expr: 'sum(increase(mosip_notification_sent_total{$sel, oaef_traffic_class!="real", oaef_destination_class="real"}[24h])) or vector(0)'}]}
+      - {title: Synthetic records left after purge, type: stat, unit: short, w: 6, thresholds: [0.5, 1], demo: true, signals: [MT-SEG-05],
+         targets: [{expr: 'sum(oaef_purge_remaining_records{$sel}) or vector(0)'}]}
+      - {title: Share of traffic by class at the entry, type: timeseries, unit: percentunit, w: 12, demo: true, signals: [MT-SEG-01],
+         targets: [{expr: 'sum by (oaef_traffic_class) (rate(oaef_red_calls_total{$sel, span_kind="SPAN_KIND_SERVER"}[$__rate_interval])) / scalar(sum(rate(oaef_red_calls_total{$sel, span_kind="SPAN_KIND_SERVER"}[$__rate_interval])))', legend: '{{oaef_traffic_class}}'}]}
+      - {title: Open test windows, type: timeseries, unit: short, w: 12, demo: true, signals: [MT-SEG-06],
+         targets: [{expr: 'max by (oaef_test_window_id, oaef_test_kind) (oaef_test_window_open{$sel})', legend: '{{oaef_test_window_id}} ({{oaef_test_kind}})'}]}
+      - {title: Leak checks — last result per check, type: table, w: 12, demo: true, signals: [MT-SEG-02, MT-SEG-03],
+         targets: [{expr: 'max by (oaef_check_id) (oaef_segregation_check_violations{$sel})', instant: true}]}
+      - {title: Test identities by state, type: table, w: 12, demo: true, signals: [MT-SEG-04],
+         targets: [{expr: 'sum by (deployment_environment_name, oaef_identity_state) (oaef_test_identities{$sel})', instant: true}]}
+
+  # =====================================================================================================================
+  - id: DSH-15
+    title: Synthetic monitoring
+    audience: operations, programme
+    target: grafana
+    purpose: "Availability and latency measured from outside by the synthetic monitors (synthetic-monitors.yaml)."
+    variables: [env, site]
+    panels:
+      - {title: Monitors failing now, type: stat, unit: short, w: 6, thresholds: [0.5, 1], demo: true, signals: [MT-SEG-07],
+         targets: [{expr: 'count(oaef_synthetic_probe_success{$sel} == 0) or vector(0)'}]}
+      - {title: Availability by monitor over the range, type: bargauge, unit: percentunit, w: 18, thresholds_desc: [0.999, 0.99], demo: true, signals: [MT-SEG-07],
+         targets: [{expr: 'avg_over_time(oaef_synthetic_probe_success{$sel}[$__range])', legend: '{{oaef_monitor_id}}', instant: true}]}
+      - {title: Duration by monitor, type: timeseries, unit: s, w: 24, demo: true, signals: [MT-SEG-07],
+         targets: [{expr: 'max by (oaef_monitor_id) (oaef_synthetic_probe_duration_seconds{$sel})', legend: '{{oaef_monitor_id}}'}]}
+
+  # =====================================================================================================================
+  - id: DSH-16
+    title: Observability pipeline health
+    audience: observability team (runs are INCONCLUSIVE while this is red)
+    target: grafana
+    purpose: "Evidence is only valid if the pipeline did not drop data: collector refusals and export failures, canary freshness, cardinality, telemetry volume."
+    variables: [env, site]
+    panels:
+      - {title: Canary age by site, type: timeseries, unit: s, w: 12, thresholds: [60, 120], demo: true, signals: [MT-OBS-03],
+         targets: [{expr: 'max by (cloud_region) (oaef_canary_age_seconds{$sel})', legend: '{{cloud_region}}'}]}
+      - {title: Collector refused and failed (spans, logs, points), type: timeseries, unit: short, w: 12, demo: false, signals: [MT-OBS-01, MT-OBS-02],
+         targets: [{expr: 'sum(rate({__name__=~"otelcol_receiver_refused_(spans|log_records|metric_points)(_total)?"}[$__rate_interval]))', legend: refused},
+                   {expr: 'sum(rate({__name__=~"otelcol_exporter_send_failed_(spans|log_records|metric_points)(_total)?"}[$__rate_interval]))', legend: export failed}]}
+
+  # =====================================================================================================================
+  - id: DSH-17
+    title: Security overview
+    audience: security operations
+    target: siem
+    purpose: "Built in the SIEM, not in Grafana: siem-events.yaml events by category and severity, partner anomalies, privileged access, test windows calendar with expected-test events."
+    panels: []
+
+  - id: DSH-18
+    title: Run comparison and drift
+    audience: performance engineers, capacity model owner
+    target: report
+    purpose: "Built by the report tool from the raw evidence archive (not from live metrics): run A vs run B per flow (unit cost, p50 / p99, errors), drift across iterations and releases."
+    panels: []

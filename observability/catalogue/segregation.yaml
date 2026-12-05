@@ -1,0 +1,58 @@
+# OAEF test-data and test-traffic segregation — controls (SEG-nn) and continuous leak-detection checks (SEG-CHK-nn).
+#
+# Principles
+#   P1 synthetic by default  — no real personal data outside the environments the data owner has approved for it
+#                              (ISO/IEC 27001:2022 A.8.31 separation of environments, A.8.33 test information; local data-protection law)
+#   P2 marked at birth       — every test artefact carries a marker from creation: reserved identifier ranges, dedicated
+#                              test centres / machines / operators / partners, dataset id
+#   P3 classified at the trust boundary — the traffic class (real | test | synthetic_monitor) is decided by the edge from the
+#                              AUTHENTICATED client identity, never from a header the client sends (WP0-SEC-05)
+#   P4 propagated everywhere — the class travels in context, spans, logs, events, audit records and metrics
+#   P5 excluded by default   — business reports, service-level reports, statistics, billing, card production, notifications to
+#                              real destinations and (where possible) de-duplication exclude test data unless explicitly included
+#   P6 tagged, never silenced — SIEM and audit keep test events; they are labelled, not dropped (siem-events.yaml)
+#   P7 inventoried and purged — a register of datasets and test identities per environment; purges are verified and certified
+#   P8 verified continuously — the SEG-CHK checks below run automatically; a stale check counts as a failed check
+apiVersion: oaef/v1
+kind: SegregationControls
+metadata: {id: oaef-segregation, version: 0.1.0, status: draft for review}
+
+data_classes:
+  - {id: DC-S0, name: synthetic bulk, content: "generated identities used as volume (noise) for data tiers", personal_data: false}
+  - {id: DC-S1, name: synthetic scenario personas, content: "generated identities for functional scenarios and oracles (data/personas)", personal_data: false}
+  - {id: DC-T1, name: production test identities, content: "a small, approved, reserved set of identities used by probes and synthetic monitors in production", personal_data: false, note: "synthetic attributes, but they live in the legal register: governed like production data"}
+  - {id: DC-R0, name: real personal data, content: "citizens' identities, biometrics, documents", personal_data: true}
+  - {id: DC-R1, name: real data samples outside production, content: "random or anonymised samples approved by the data owner for a given environment", personal_data: "true (anonymisation of biometrics is not effective)"}
+  - {id: DC-M, name: telemetry and evidence, content: "metrics, traces, logs, events, test evidence", personal_data: false, note: "identifiers only as salted hashes (WP0-SEC-01/02)"}
+
+controls:
+  - {id: SEG-01, layer: environments, control: "Each environment declares the data classes it may hold (matrix maintained by the data owner); stores, keys and observability tenants are separate per environment", enforcement: "environment configuration manager + GitOps", verified_by: [SEG-CHK-01]}
+  - {id: SEG-02, layer: identifiers, control: "Reserved identifier range for synthetic and test identities, excluded from the identifier generator's pool and absent from the legacy base", enforcement: "identifier generator configuration or replacement generator; collision check before migration", verified_by: [SEG-CHK-01, SEG-CHK-02]}
+  - {id: SEG-03, layer: registration, control: "Dedicated test zone, centres, machines and operator accounts; registration IDs of test packets are recognisable from their centre and machine part", enforcement: "masterdata", verified_by: [SEG-CHK-02]}
+  - {id: SEG-04, layer: partners, control: "Dedicated test partners (authentication, e-KYC, OIDC clients, credential partners) with their own credentials, policies, quotas; restricted to test-range identities", enforcement: "partner management + gateway rule + IDA extension check", verified_by: [SEG-CHK-08, SIEM-31, SIEM-32, SIEM-33]}
+  - {id: SEG-05, layer: biometrics, control: "Synthetic templates only. In a gallery holding real data, test identities are either never inserted (search-only probes) or kept in a separate partition / flag excluded from de-duplication of real records", enforcement: "ABIS configuration (capability to confirm with the ABIS supplier)", verified_by: [SEG-CHK-06]}
+  - {id: SEG-06, layer: contacts and notifications, control: "Test e-mail addresses on reserved test domains; test phone numbers owned by the programme or routed by flag; the notifier sends test-class messages to sinks only", enforcement: "notifier routing rule", verified_by: [SEG-CHK-04]}
+  - {id: SEG-07, layer: traffic, control: "The edge sets oaef.traffic.class from the authenticated client identity (test partner, test machine, synthetic-monitor client); inbound baggage accepted only from test clients and only for whitelisted keys; class propagated through brokers", enforcement: "API gateway + collector + agent extension (WP0-SW-03)", verified_by: [SEG-CHK-05, SIEM-34]}
+  - {id: SEG-08, layer: credentials, control: "Credentials and cards are never produced for test identities; wallets and credential partners receive test credentials only on test channels", enforcement: "credential policies + print / card-vendor interface filter", verified_by: [SEG-CHK-03]}
+  - {id: SEG-09, layer: telemetry, control: "Traffic class on every span, log, event and RED metric; service-level indicators computed on class = real only; no personal data in telemetry", enforcement: "span-metrics dimensions, recording rules, PII scan", verified_by: [SEG-CHK-07, SIEM-22]}
+  - {id: SEG-10, layer: audit, control: "Test-class audit records are kept (legal retention) and recognisable; operational reports filter them out", enforcement: "audit client + report definitions", verified_by: [SEG-CHK-09]}
+  - {id: SEG-11, layer: reporting, control: "Business, service-level, statistics and billing reports exclude test data by default; inclusion is explicit and labelled", enforcement: "report definitions under version control + report regression test", verified_by: [SEG-CHK-09]}
+  - {id: SEG-12, layer: security monitoring, control: "Test windows declared to the SOC before every load, failover or security test; events tagged, never suppressed", enforcement: "test-window calendar -> SIEM (SIEM-30)", verified_by: [SIEM-31, SIEM-34]}
+  - {id: SEG-13, layer: lifecycle, control: "Register of datasets and test identities per environment (id, purpose, owner, approval, expiry); creation and retirement audited", enforcement: "register under version control + AUD-03", verified_by: [SEG-CHK-10, SIEM-35]}
+  - {id: SEG-14, layer: purge, control: "Synthetic data is purged before real data arrives in an environment (and when a campaign ends); the purge is verified per store and certified, backups included", enforcement: "purge runbook + checker", verified_by: [SEG-CHK-11]}
+  - {id: SEG-15, layer: shared environments, control: "Campaigns sharing an environment (UAT, training, capacity) use separate datasets, identifier sub-ranges, partners and calendar windows; capacity data tiers are loaded only in their window and restored afterwards", enforcement: "environment calendar + snapshots", verified_by: [SEG-CHK-10]}
+  - {id: SEG-16, layer: evidence, control: "Evidence archives per environment, write-once, no personal data (hashes only); access by role", enforcement: "evidence bucket with object lock (WP0-INF-02)", verified_by: [SEG-CHK-07]}
+
+checks:   # run by the segregation checker (PRB-28); result published as oaef_segregation_check_violations{oaef_check_id}
+  - {id: SEG-CHK-01, check: "identifiers outside the declared ranges in an environment that may only hold synthetic data", how: "count identifiers in repository / cache not in the reserved range", expect: 0, every: daily}
+  - {id: SEG-CHK-02, check: "test-range identifiers or test-centre registrations in production business tables outside the approved test-identity register", how: "join registry tables with the register", expect: 0, every: daily}
+  - {id: SEG-CHK-03, check: "credential, card or print requests for test identities", how: "query credential requests by identity range", expect: 0, every: daily}
+  - {id: SEG-CHK-04, check: "test-class notifications sent to non-sink destinations", how: "mosip_notification_sent_total{oaef_traffic_class!='real', oaef_destination_class='real'}", expect: 0, every: 5m}
+  - {id: SEG-CHK-05, check: "traffic from declared test sources classified as real", how: "gateway logs: source in test-window sources and class = real", expect: 0, every: 5m}
+  - {id: SEG-CHK-06, check: "de-duplication candidates linking test and real identities", how: "de-duplication events (EV-05) by identity range of both sides", expect: 0, every: hourly}
+  - {id: SEG-CHK-07, check: "personal data in telemetry and evidence (PII scan, WP0-SEC-01)", how: "scan of traces, logs, evidence bundles with deny-list patterns", expect: 0, every: hourly}
+  - {id: SEG-CHK-08, check: "test partners reaching identities outside the test range", how: "IDA extension flag oaef.identity.range = real with class = test", expect: 0, every: 5m}
+  - {id: SEG-CHK-09, check: "test data present in service-level, business or billing reports", how: "report regression with a seeded test record that must not appear", expect: 0, every: "each report release + monthly"}
+  - {id: SEG-CHK-10, check: "datasets or test identities in an environment that are missing from the register, or expired", how: "compare register with stores", expect: 0, every: daily}
+  - {id: SEG-CHK-11, check: "synthetic records remaining after a purge certificate", how: "count per store: repository, identity cache, gallery, object store, search indexes, broker topics, backups catalogue", expect: 0, every: "after each purge, then weekly for [4] weeks"}
+  - {id: SEG-CHK-12, check: "real-data samples outside the environments approved for them", how: "data-class matrix vs dataset register", expect: 0, every: weekly}

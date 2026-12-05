@@ -1,0 +1,24 @@
+# OAEF synthetic monitors — black-box journeys run continuously on preprod and prod with dedicated test identities and
+# test partners. They measure availability and latency FROM OUTSIDE, as a user or partner would, and prove that the
+# segregation controls work (their traffic must always be classified 'synthetic_monitor' and never reach a real person).
+#
+# Every monitor: traffic class synthetic_monitor (decided at the edge from its dedicated client identity), its own span root
+# (TR-09), result as oaef_synthetic_probe_success / oaef_synthetic_probe_duration_seconds (MT-SEG-07), evidence kept 100 %.
+# Frequencies are proposals; locations: inside = from the site network, partner = from the partner network path,
+# internet = from outside the perimeter.
+apiVersion: oaef/v1
+kind: SyntheticMonitorCatalogue
+metadata: {id: oaef-synthetic-monitors, version: 0.1.0, status: draft for review}
+
+monitors:
+  - {id: SYN-01, journey: "partner demographic authentication with a test identity", path: "partner entry -> WAF -> LB -> gateway -> IDA", every: 1m, locations: [partner, inside], checks: ["HTTP 200, signed response verifies", "latency within objective", "traffic class = synthetic_monitor in the trace"], feeds: [availability SLI, SIEM baseline]}
+  - {id: SYN-02, journey: "OTP authentication with a test identity; OTP read from the notification sink", path: "partner entry -> IDA -> OTP manager -> notifier -> sink", every: 5m, locations: [partner], checks: ["OTP delivered to the sink only", "end-to-end OTP time"], feeds: [availability SLI, SEG-CHK-04]}
+  - {id: SYN-03, journey: "biometric 1:1 authentication with a synthetic template", path: "partner entry -> IDA -> bio SDK", every: 5m, locations: [partner], checks: ["match decision as expected", "latency within objective"], feeds: [availability SLI]}
+  - {id: SYN-04, journey: "e-KYC with a test identity through a test partner", path: "partner entry -> IDA", every: 5m, locations: [partner], checks: ["response encrypted for the test partner", "only test-range identities reachable by the test partner"], feeds: [availability SLI, SEG-CHK-08]}
+  - {id: SYN-05, journey: "OIDC login of a test relying party (authorize, authenticate, token, userinfo)", path: "internet -> eSignet -> IDA", every: 5m, locations: [internet], checks: ["tokens valid", "claims of the test identity only"], feeds: [availability SLI]}
+  - {id: SYN-06, journey: "citizen portal: home page, login of a test identity, read-only page", path: "internet -> WAF -> portal", every: 5m, locations: [internet], checks: ["pages render", "no write action"], feeds: [availability SLI]}
+  - {id: SYN-07, journey: "registration sync from a dedicated test centre / machine (no packet upload by default)", path: "site network -> sync data", every: 15m, locations: [inside], checks: ["sync answers for the test machine"], feeds: [availability SLI], note: "a full packet journey in production needs decision on test identities in the gallery (segregation.yaml SEG-05)"}
+  - {id: SYN-08, journey: "notification path to the sinks (e-mail and SMS)", path: "notifier -> gateways -> sinks", every: 1h, locations: [inside], checks: ["delivered to sinks within [x] min"], feeds: [SEG-CHK-04]}
+  - {id: SYN-09, journey: "DNS resolution and TLS certificates of every public and partner endpoint", path: "resolvers, endpoints", every: 15m, locations: [internet, partner, inside], checks: ["resolution time", "certificate expiry > [30] days"], feeds: [SIEM-21]}
+  - {id: SYN-10, journey: "inter-site link and replication probe (after the DR site exists)", path: "site 1 <-> site 2", every: 1m, locations: [inside], checks: ["RTT, loss", "replication lag below RPO fraction"], feeds: [MT-NET-04, MT-DB-05]}
+  - {id: SYN-11, journey: "biometric accuracy probe set (search-only)", path: "ABIS identify without insertion", every: "at each gallery checkpoint, then weekly", locations: [inside], checks: ["FNIR / FPIR per modality at the operating threshold"], feeds: [MT-BIO-08], note: "needs approval to run on the real gallery (search-only, no insertion)"}
