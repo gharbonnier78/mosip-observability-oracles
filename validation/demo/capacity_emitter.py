@@ -168,6 +168,7 @@ def build(store, state, phase, dt):
         u = max(util[tier_of[svc]], util['database'] * 0.8, hsm_util * 0.9 if svc == 'ida-auth' else 0)
         lat = min(base_lat * queueing(u), 9.0)
         err = min(0.001 + max(0.0, u - 0.9) * 2, 0.5)
+        state.setdefault('flowstats', {})[flow] = (svc, lat, err, u_db_for(util), hsm_util)
         for cls, rate in (('test', test_rate[flow]), ('real', real_rate[flow]),
                           ('synthetic_monitor', monitor_total / len(FLOWS))):
             n = rate * dt
@@ -445,6 +446,55 @@ def platform(b, base, name, level, util, hsm_util, auth, state, dt):
         b.gauge('oaef-capacity-model', 'oaef.hard_limit.utilization', '',
                 dict(base, **{'oaef.layer': layer, 'oaef.limit': limit}), demand[(layer, limit)] / env)
 
+
+def u_db_for(util):
+    return util['database']
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Sampled traces and correlated logs: a few transactions per flow and batch, with the interfaces of their path, so that a
+# slow or failed request can be followed from a panel to its trace (exemplar) and to its logs. Synthetic values only.
+def _hex(n):
+    return ''.join(RNG.choice('0123456789abcdef') for _ in range(n))
+
+
+def sample_traces(state, base_res, per_flow=2):
+    now = time.time_ns()
+    spans_by_svc, logs = {}, []
+    for flow, (svc, lat, err, u_db, hsm_u) in state.get('flowstats', {}).items():
+        for _ in range(per_flow):
+            tid, total = _hex(32), max(0.005, RNG.lognormvariate(math.log(lat), 0.35))
+            failed = RNG.random() < min(0.5, err * 20)      # oversampled failures, so they can be found in the demo
+            start = now - int(total * 1e9)
+            root, srv = _hex(16), _hex(16)
+            db_share = 0.25 + 0.6 * max(0.0, u_db - 0.6)     # the database takes the time near the storage cliff
+            km_share = 0.10 + 0.5 * max(0.0, hsm_u - 0.7) if flow.startswith('auth') or flow == 'ekyc' else 0.0
+            parts = [('edge-gateway', root, '', f'POST /{flow}', 2, start, total),
+                     (svc, srv, root, f'{flow} server', 2, start + int(total * 0.03e9), total * 0.94)]
+            t = start + int(total * 0.05e9)
+            if km_share:
+                parts.append(('keymanager', _hex(16), srv, 'keymanager decrypt (HSM)', 3, t, total * km_share)); t += int(total * km_share * 1e9)
+            parts.append(('cache', _hex(16), srv, 'cache GET identity', 3, t, total * 0.03)); t += int(total * 0.03e9)
+            parts.append(('database', _hex(16), srv, 'SELECT identity / INSERT auth_transaction', 3, t, total * db_share))
+            for name, sid, parent, op, kind, st, dur in parts:
+                status = {'code': 2, 'message': 'upstream timeout'} if failed and name in (svc, 'edge-gateway') else {'code': 1}
+                span = {'traceId': tid, 'spanId': sid, 'parentSpanId': parent, 'name': op, 'kind': kind,
+                        'startTimeUnixNano': str(st), 'endTimeUnixNano': str(st + int(dur * 1e9)), 'status': status,
+                        'attributes': attrs({'oaef.flow': flow, 'oaef.traffic.class': 'test', 'oaef.test.kind': 'capacity'})}
+                spans_by_svc.setdefault(name, []).append(span)
+            logs.append((svc, {'timeUnixNano': str(now), 'traceId': tid, 'spanId': srv,
+                               'severityNumber': 17 if failed else 9, 'severityText': 'ERROR' if failed else 'INFO',
+                               'body': {'stringValue': f'{flow} {"failed: upstream timeout" if failed else "completed"} in {total * 1000:.0f} ms'},
+                               'attributes': attrs({'oaef.flow': flow, 'oaef.traffic.class': 'test'})}))
+    traces = {'resourceSpans': [{'resource': {'attributes': attrs(dict(base_res, **{'service.name': svc, 'service.namespace': 'oaef-demo'}))},
+                                 'scopeSpans': [{'scope': {'name': 'oaef-capacity-demo'}, 'spans': sp}]} for svc, sp in spans_by_svc.items()]}
+    by_svc = {}
+    for svc, rec in logs:
+        by_svc.setdefault(svc, []).append(rec)
+    logdoc = {'resourceLogs': [{'resource': {'attributes': attrs(dict(base_res, **{'service.name': svc, 'service.namespace': 'oaef-demo'}))},
+                                'scopeLogs': [{'scope': {'name': 'oaef-capacity-demo'}, 'logRecords': recs}]} for svc, recs in by_svc.items()]}
+    return traces, logdoc
+
 def event(name, attributes):
     return {'resourceLogs': [{'resource': {'attributes': attrs({'service.name': 'oaef-loadgen', 'service.namespace': 'oaef-demo'})},
                               'scopeLogs': [{'scope': {'name': 'oaef-capacity-demo'}, 'logRecords': [{
@@ -502,6 +552,9 @@ def main():
                 post(endpoint, '/v1/logs', event(ev, attrs_))
             last_phase = phase
         status = post(endpoint, '/v1/metrics', build(store, state, phase, a.interval))
+        tr, lg = sample_traces(state, {'deployment.environment.name': ENV, 'cloud.region': SITE})
+        post(endpoint, '/v1/traces', tr)
+        post(endpoint, '/v1/logs', lg)
         print(f'  t+{elapsed:5.0f}s metrics HTTP {status}')
         time.sleep(a.interval)
     post(endpoint, '/v1/logs', event('oaef.load.run.completed', {'oaef.test.verdict': 'DEMO'}))

@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import time
+import urllib.parse
 import urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -62,6 +63,36 @@ def main():
                 time.sleep(6)
                 page.screenshot(path=str(out / 'trace-nin-001.png'), full_page=True)
                 print('saved trace view')
+        # drill-down: failed and slow transactions -> trace -> logs (synthetic sampled traces of the capacity emitter)
+        auth = 'admin:' + pw_
+        dss = api(a.grafana, '/api/datasources', auth)
+        tempo = next((x for x in dss if x['type'] == 'tempo'), None)
+        loki = next((x for x in dss if x['type'] == 'loki'), None)
+
+        def explore(ds, query, name, query_type=None):
+            q = {'refId': 'A', 'query' if ds['type'] == 'tempo' else 'expr': query}
+            if query_type:
+                q['queryType'] = query_type
+            left = json.dumps({'datasource': ds['uid'], 'queries': [q], 'range': {'from': f'now-{a.range}', 'to': 'now'}})
+            page.goto(f"{a.grafana}/explore?orgId=1&left={urllib.request.quote(left)}")
+            page.wait_for_load_state('networkidle')
+            time.sleep(6)
+            page.screenshot(path=str(out / name), full_page=True)
+            print('saved', name)
+
+        if tempo:
+            for q, name in (('{ status = error }', 'drill-1-failed-traces.png'), ('{ duration > 2s }', 'drill-2-slow-traces.png')):
+                explore(tempo, q, name, 'traceql')
+            try:
+                found = api(a.grafana, f"/api/datasources/proxy/uid/{tempo['uid']}/api/search?" + urllib.parse.urlencode(
+                    {'q': '{ status = error && resource.service.name = "ida-auth" }', 'limit': 5}), auth)
+                tid = found['traces'][0]['traceID']
+                explore(tempo, tid, 'drill-3-failed-trace.png', 'traceql')
+                if loki:
+                    explore(loki, '{service_name="ida-auth"} | trace_id="%s"' % tid, 'drill-4-trace-logs.png')
+                print('failed trace', tid)
+            except Exception as exc:  # noqa: BLE001
+                print('no failed trace found:', exc)
         browser.close()
 
 
