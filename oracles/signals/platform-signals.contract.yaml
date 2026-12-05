@@ -125,13 +125,13 @@ contracts:
     demo: true
   - id: SIG-SSR
     family: portals (server-side rendering)
-    signals: [MT-SSR-01, MT-SSR-02, MT-SSR-03]
+    signals: [MT-SSR-01, MT-SSR-02, MT-SSR-03, MT-SSR-04]
     must_answer: 'histogram_quantile(0.95, sum by (le, page) (rate(oaef_ssr_render_duration_seconds_bucket[5m])))'
     labels: [oaef_site, page]
     freshness_s: 60
     range: [0, 60]
     example: {value: 0.18, reading: "95 % of the status pages rendered in 180 ms"}
-    cliff: "render threads all busy: the render queue grows and every page slows down together; a cold cache after a restart moves the knee down"
+    cliff: "render threads all busy: the render queue grows and every page slows down together; a cold cache after a restart moves the knee down. If the portal has a client-side fallback, its trigger (render queue or render time) must be visible and the fallback share counted (MT-SSR-04): it moves load to the API gateway and to the citizen's device"
     demo: true
   - id: SIG-BKP
     family: backup and restore

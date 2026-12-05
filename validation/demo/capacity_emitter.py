@@ -424,6 +424,11 @@ def platform(b, base, name, level, util, hsm_util, auth, state, dt):
                 hr * (0.35 if name == 'warm-up' else 1.0))
     b.gauge('portal', 'oaef.ssr.render.queue', '{request}', dict(base, **{'oaef.site': 'citizen-portal'}), max(0.0, (u_p - 0.85) * 400))
     b.gauge('portal', 'oaef.ssr.render.threads_busy_ratio', '', dict(base, **{'oaef.site': 'citizen-portal'}), min(u_p * 1.05, 1.0))
+    pages = 40 * level + 1
+    fallback = min(0.6, max(0.0, (u_p - 0.85) * 4))          # demo threshold: render threads above 85 % busy
+    cached = 0.6 * (0.35 if name == 'warm-up' else 1.0)
+    for mode, share in (('cache', cached * (1 - fallback)), ('ssr', (1 - cached) * (1 - fallback)), ('csr_fallback', fallback)):
+        b.counter('portal', 'oaef.ssr.pages.served', '{page}', dict(base, **{'oaef.site': 'citizen-portal', 'mode': mode}), pages * share * dt)
 
     # backup: a full database backup runs during step-70 (window overlapping the load)
     running = name == 'step-70'

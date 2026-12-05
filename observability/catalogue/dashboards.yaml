@@ -386,6 +386,8 @@ dashboards:
          targets: [{expr: 'max by (oaef_site) (oaef_ssr_render_queue{$sel})', legend: '{{oaef_site}}'}]}
       - {title: Render threads busy, type: timeseries, unit: percentunit, w: 12, thresholds: [0.7, 0.85], demo: true, signals: [MT-SSR-03],
          targets: [{expr: 'max by (oaef_site) (oaef_ssr_render_threads_busy_ratio{$sel})', legend: '{{oaef_site}}'}]}
+      - {title: Pages served by mode (server-rendered, cache, client-side fallback, shed), type: timeseries, unit: reqps, w: 24, demo: true, signals: [MT-SSR-04],
+         targets: [{expr: 'sum by (mode) (rate(oaef_ssr_pages_served_total{$sel}[$__rate_interval]))', legend: '{{mode}}'}]}
 
   # =====================================================================================================================
   - id: DSH-20
