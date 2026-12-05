@@ -48,15 +48,16 @@ jobs:
         if: always()
         run: |
           { echo '## Capacity demo'; echo '```'; tail -40 check_capacity.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish results to the branch demo-results
+      - name: Publish results to the branch demo-results-<run id>
         if: always()
         run: |
           mkdir -p /tmp/results && cp -r screenshots check_capacity.log replay.log /tmp/results/ 2>/dev/null || true
           cd /tmp/results
-          git init -q -b demo-results && git config user.name "oaef-ci" && git config user.email "oaef-ci@users.noreply.github.com"
+          git init -q -b demo-results-tmp && git config user.name "oaef-ci" && git config user.email "oaef-ci@users.noreply.github.com"
           echo "Capacity demo results — run ${{ github.run_id }}, commit ${{ github.sha }}. Synthetic data only." > README.md
           git add -A && git commit -q -m "Capacity demo results, run ${{ github.run_id }}"
-          for i in 1 2 3; do git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" demo-results 2>&1 && break; sleep 10; done
+          git branch -m "demo-results-${{ github.run_id }}"
+          git push "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "demo-results-${{ github.run_id }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
