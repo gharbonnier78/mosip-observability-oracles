@@ -55,3 +55,11 @@ Demo (Codespaces / Docker, synthetic values): `validation/demo/README.md` sectio
 Dashboards read metrics through a Prometheus-compatible data source (Prometheus, Mimir). Only the load-phase annotations
 of DSH-03 read logs; they use a Loki query. With an Elasticsearch log backend, replace that annotation query with the
 equivalent query on `event.name = oaef.load.phase.started`.
+
+## Signal contracts and platform families (v0.2 additions)
+
+- New families with an example query and value for each signal: virtualisation (MT-VIRT), operating-system pressure (MT-OS), Kubernetes control plane (MT-K8S), database waits and commit latency (MT-DB-12, 13), Redis (MT-CACHE-02 to 04), edge appliances (MT-EDGE-10 to 12), object-store healing (MT-OBJ-03), server-side rendering (MT-SSR), backup (MT-BKP), hard limits against supplier envelopes (MT-CAP-12); probes PRB-38 to 41; events EV-50 to 54.
+- `oracles/signals/platform-signals.contract.yaml`: what each probe family must make answerable before a capacity run counts (READY / OBSERVABILITY_DEFECT / INCONCLUSIVE), and the cliff at its hard limit.
+- Dashboards DSH-19 (portals) and DSH-20 (hard limits and cliffs); panels added to DSH-05, 06, 07 and 09.
+- `tools/check_signal_contracts.py`: structure, offline coverage by the demo emitter (`--emitter`), live evaluation (`--prom`).
+

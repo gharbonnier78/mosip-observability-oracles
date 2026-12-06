@@ -95,6 +95,10 @@ unless stated. Metric labels in **bold** extend the WP0-DQ-03 whitelist.
 | **`mosip.auth.type`**, **`mosip.auth.result`** | span, metric label | `otp`, `demo`, `bio`, `ekyc` / `success`, `failure` | IDA extension (WP0-SW-02) | outcome per authentication type |
 | **`mosip.partner.category`** | metric label (edge only) | `bank`, `telco`, `agency`, `relying_party`, `test` | gateway | partner volumes without partner ids in metrics |
 | **`oaef.tier`**, **`oaef.resource`**, **`oaef.queue`**, **`oaef.volume`** | metric label | `ida-auth` / `cpu` / `regproc-bus` / `db-redo` | recording rules, exporters | capacity model views |
+| **`oaef.layer`**, **`oaef.limit`** | metric label | `hsm` / `ops_per_s`, `storage` / `iops`, `firewall` / `sessions` | capacity-model job | hard limits against supplier envelopes (MT-CAP-12) |
+| **`oaef.vm`**, **`oaef.vhost`**, **`oaef.vcluster`**, **`oaef.datastore`** | metric label | `db-01` / `host-03` / `cluster-a` / `ds-db` | hypervisor exporter | virtualisation signals (MT-VIRT) |
+| **`oaef.site`**, `page`, `cache` | metric label | `citizen-portal` / `status` / `fragment` (pages: bounded list of templates) | portal platform | server-side rendering (MT-SSR) |
+| **`oaef.backup.job`** | metric label | `db-full`, `db-incremental`, `objects` | backup exporter | backup windows (MT-BKP) |
 
 Rules: `mosip.partner_id` stays a span attribute; as a metric label it is allowed **only** on edge metrics with a bounded
 partner list (MT-EDGE-07). Inbound `baggage` is accepted only from test clients and only for whitelisted keys
